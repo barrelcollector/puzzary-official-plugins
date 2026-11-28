@@ -236,8 +236,9 @@ def parse_definition(value: Any) -> dict:
 
 
 def assemble(definition: dict, title: str = "Color") -> GeneratedPuzzle:
-    public = dict(definition)
+    public = {**definition, "kind": "color"}
     solution = {
+        "kind": "color",
         "mode": definition["mode"],
         "targets": {region["id"]: region["target"] for region in definition["regions"] if region["target"]},
         "region_ids": [region["id"] for region in definition["regions"]],

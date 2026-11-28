@@ -55,6 +55,7 @@ parsed = module.parse_definition(json.dumps(definition))
 assert parsed["regions"][0]["number"] == 1 and parsed["regions"][1]["number"] == 2
 built = module.manual({"definition": json.dumps(definition), "_theme": "ocean"})
 assert built.title == "Ocean" and built.play_payload["mode"] == "numbers"
+assert built.print_payload["kind"] == built.play_payload["kind"] == built.solution_payload["kind"] == "color"
 assert built.solution_payload["targets"] == {"left": "#FF0000", "right": "#0000FF"}
 starter = module.generate("starter", "easy", None, "seed", {})
 assert starter.play_payload["mode"] == "free" and len(starter.play_payload["regions"]) == 4
