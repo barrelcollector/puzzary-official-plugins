@@ -1,0 +1,89 @@
+"""Regression coverage for the official Color activity module."""
+from __future__ import annotations
+
+import base64
+import importlib.util
+import json
+import sys
+import types
+from pathlib import Path
+from types import SimpleNamespace
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "plugins" / "color"
+
+
+class Record:
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        for key, value in kwargs.items():
+            setattr(self, key, value)
+
+
+class PuzzleType(Record):
+    __dataclass_fields__ = {"offline_game_data": object()}
+
+
+registered = []
+app = types.ModuleType("app"); app.__path__ = []
+database = types.ModuleType("app.database"); database.get_db = lambda: None
+permissions = types.ModuleType("app.permissions"); permissions.register_route_permission = lambda *_args: None
+puzzles = types.ModuleType("app.puzzles")
+puzzles.GeneratedPuzzle = puzzles.GenerationField = puzzles.PrintLayout = Record
+puzzles.PuzzleType = PuzzleType
+puzzles.register_puzzle_type = registered.append
+sys.modules.update({"app": app, "app.database": database, "app.permissions": permissions, "app.puzzles": puzzles})
+
+spec = importlib.util.spec_from_file_location("color_module_qa", PACKAGE / "plugin.py")
+module = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
+spec.loader.exec_module(module)
+
+png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFElEQVR42mNkYGD4z0ABYBw1AABJAAH6yY8pAAAAAElFTkSuQmCC")
+definition = {
+    "schema": "puzzary.color.v1", "mode": "numbers", "width": 16, "height": 16,
+    "line_art": f"data:image/png;base64,{base64.b64encode(png).decode()}",
+    "palette": [{"color": "#FF0000", "label": "Red"}, {"color": "#0000FF", "label": "Blue"}],
+    "regions": [
+        {"id": "left", "runs": [[y, 0, 7] for y in range(16)], "label": [4, 8], "target": "#FF0000"},
+        {"id": "right", "runs": [[y, 8, 15] for y in range(16)], "label": [12, 8], "target": "#0000FF"},
+    ],
+    "allow_custom": False, "incorrect_feedback": True,
+}
+parsed = module.parse_definition(json.dumps(definition))
+assert parsed["regions"][0]["number"] == 1 and parsed["regions"][1]["number"] == 2
+built = module.manual({"definition": json.dumps(definition), "_theme": "ocean"})
+assert built.title == "Ocean" and built.play_payload["mode"] == "numbers"
+assert built.solution_payload["targets"] == {"left": "#FF0000", "right": "#0000FF"}
+starter = module.generate("starter", "easy", None, "seed", {})
+assert starter.play_payload["mode"] == "free" and len(starter.play_payload["regions"]) == 4
+
+progress = module.normalize_progress(SimpleNamespace(answers={"left": "#ff0000", "bad": "#123456"}), built.solution_payload)
+assert progress == {"answers": {"left": "#FF0000"}}
+merged = module.merge_progress(SimpleNamespace(answers={"right": "#0000ff"}), built.solution_payload, progress)
+assert module.count_progress(merged, built.solution_payload) == (2, 2)
+erased = module.merge_progress(SimpleNamespace(answers={"left": ""}), built.solution_payload, merged)
+assert erased["answers"] == {"right": "#0000FF"}
+correct, expected, matched = module.check_answer(json.dumps({"left": "#FF0000", "right": "#0000FF"}), built.solution_payload)
+assert correct and (expected, matched) == (2, 2)
+
+free = dict(definition); free["mode"] = "free"; free["regions"] = [{**item, "target": ""} for item in definition["regions"]]
+free_built = module.manual({"definition": json.dumps(free)})
+assert module.count_progress({"answers": {"__complete": "1"}}, free_built.solution_payload) == (1, 1)
+
+svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><script>alert(1)</script><rect width="100" height="80" onclick="bad()" fill="white"/></svg>'
+cleaned, width, height = module.sanitize_svg(svg)
+assert (width, height) == (100, 80) and b"script" not in cleaned and b"onclick" not in cleaned and b"viewBox" in cleaned
+assert module.image_dimensions(png, "image/png") == (16, 16)
+
+plugin = registered[-1]
+assert plugin.slug == "color" and plugin.supports_offline and plugin.offline_progress_fields == ("answers",)
+assert plugin.manual_builder is module.manual and plugin.router is module.router
+for relative in (
+    "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
+    "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",
+):
+    assert (PACKAGE / relative).is_file(), relative
+
+print("Color validates artwork and regions, supports both modes, merges fills, checks completion, sanitizes SVG, prints, and declares offline play.")

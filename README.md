@@ -7,6 +7,7 @@ browser assets.
 
 ## Available packages
 
+- Color (`plugins/color`)
 - Cross Equations (`plugins/cross_equations`)
 - Crossword (`plugins/crossword`)
 - Maze (`plugins/maze`)
@@ -54,9 +55,9 @@ Run `python scripts/build.py` to validate packages and create release ZIPs in
 
 ## Compatibility
 
-Official plugin release 0.1.1 targets Puzzary plugin API version 1 and the
-Puzzary 0.1.0 public beta line. Each puzzle archive preserves the corresponding
-stable puzzle slug and payload contract.
+Official plugin releases target Puzzary plugin API version 1 and the Puzzary
+0.1.0 public beta line. Each puzzle archive preserves its stable puzzle slug and
+payload contract.
 
 ## License
 
