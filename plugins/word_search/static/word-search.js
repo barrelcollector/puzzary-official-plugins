@@ -35,11 +35,18 @@
   let soundedFound = new Set(found);
   let penaltyLocked = false;
   let initialPenalty = {};
+  let initialConfirmedSelections = [];
 
   try {
     initialPenalty = JSON.parse(grid.dataset.initialPenalty || "{}");
   } catch (_error) {
     initialPenalty = {};
+  }
+
+  try {
+    initialConfirmedSelections = JSON.parse(grid.dataset.confirmedSelections || "[]");
+  } catch (_error) {
+    initialConfirmedSelections = [];
   }
 
   function renderPenalty(state = {}) {
@@ -141,6 +148,18 @@
   function markGimmeCells() {
     cells.filter((cell) => cell.dataset.gimme === "true")
       .forEach((cell) => cell.classList.add("found-cell"));
+  }
+
+  function cellsForSelectionKey(key) {
+    const parts = String(key || "").split(":");
+    if (parts.length !== 3 || parts[0] !== "guess") return [];
+    return lineCells(cellsByCoord.get(parts[1]), cellsByCoord.get(parts[2]));
+  }
+
+  function markConfirmedSelections(keys) {
+    keys.forEach((key) => {
+      cellsForSelectionKey(key).forEach((cell) => cell.classList.add("found-cell"));
+    });
   }
 
   function revealSolution() {
@@ -457,6 +476,7 @@
   });
 
   found.forEach(markStoredWord);
+  markConfirmedSelections(initialConfirmedSelections);
   markGimmeCells();
   syncFoundWords();
   renderPenalty({penalty: initialPenalty});
@@ -489,8 +509,7 @@
         line.forEach(cell => cell.classList.add(value === 'wrong' ? 'miss' : 'candidate-cell'));
       }
       (state.confirmed_selections || []).forEach(key => {
-        const [,first,last] = key.split(':');
-        lineCells(cellsByCoord.get(first),cellsByCoord.get(last)).forEach(cell => cell.classList.add('found-cell'));
+        cellsForSelectionKey(key).forEach(cell => cell.classList.add('found-cell'));
       });
       found.forEach(markStoredWord);
       markGimmeCells();
