@@ -3,6 +3,7 @@
   class="word-grid interactive"
   data-words="{{ play_payload.words | join(',') }}"
   data-found-words="{{ ((progress_found_words | default([])) + (play_payload.gimmes.words | default([]))) | unique | join(',') }}"
+  data-confirmed-selections='{{ progress_payload.get("confirmed_selections", []) | tojson }}'
   data-auto-confirm="{{ 'true' if play_payload.settings.auto_confirm | default(true) else 'false' }}"
   data-decoy-count="{{ play_payload.settings.decoy_count | default(0) }}"
   data-penalty-mode="{{ play_payload.settings.penalty_mode | default('none') }}"

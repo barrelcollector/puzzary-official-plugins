@@ -13,6 +13,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: python scripts/build.py
+      - run: python scripts/verify_word_search_progress.py
+      - run: node scripts/verify_word_search_restore.js
       - uses: actions/upload-artifact@v4
         with:
           name: official-plugin-packages

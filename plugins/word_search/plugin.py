@@ -237,12 +237,53 @@ def check_answer(answer: str, solution_payload: dict) -> tuple[bool, int, int]:
     return expected <= supplied, len(expected), matched
 
 
+def selection_key_for_placement(placement: dict) -> str:
+    word = str(placement.get("word", ""))
+    x, y = map(int, placement.get("start", [0, 0]))
+    dx, dy = map(int, placement.get("direction", [0, 0]))
+    last_x = x + dx * max(0, len(word) - 1)
+    last_y = y + dy * max(0, len(word) - 1)
+    ends = sorted((f"{x},{y}", f"{last_x},{last_y}"))
+    return f"guess:{ends[0]}:{ends[1]}"
+
+
+def confirmed_selections_for_words(words: set[str], solution_payload: dict) -> list[str]:
+    return sorted(
+        selection_key_for_placement(placement)
+        for placement in solution_payload.get("placements", [])
+        if str(placement.get("word", "")).upper() in words
+    )
+
+
 def normalize_progress(payload: Any, solution_payload: dict) -> dict:
     expected = {str(word).upper() for word in solution_payload.get("words", [])}
     raw_words = getattr(payload, "found_words", []) if payload is not None else []
     supplied = {str(word).strip().upper() for word in raw_words if str(word).strip()}
     supplied |= {str(word).upper() for word in solution_payload.get("gimmes", {}).get("words", [])}
-    return {"found_words": sorted(expected & supplied)}
+    found = expected & supplied
+    return {
+        "found_words": sorted(found),
+        "confirmed_selections": confirmed_selections_for_words(found, solution_payload),
+    }
+
+
+def merge_progress(payload: Any, solution_payload: dict, current: dict) -> dict:
+    """Merge monotonic found-word saves so stale requests cannot erase progress."""
+    normalized = normalize_progress(payload, solution_payload)
+    result = dict(current or {})
+    expected = {str(word).upper() for word in solution_payload.get("words", [])}
+    existing = {
+        str(word).strip().upper()
+        for word in result.get("found_words", [])
+        if str(word).strip()
+    }
+    found = expected & (existing | set(normalized["found_words"]))
+    result["found_words"] = sorted(found)
+    result["confirmed_selections"] = sorted(
+        set(result.get("confirmed_selections", []))
+        | set(confirmed_selections_for_words(found, solution_payload))
+    )
+    return result
 
 
 def count_progress(progress_payload: dict, solution_payload: dict) -> tuple[int, int]:
@@ -812,10 +853,11 @@ register_puzzle_type(
         answer_checker=check_answer,
         progress_normalizer=normalize_progress,
         progress_counter=count_progress,
+        progress_merger=merge_progress,
         collaboration=collaboration,
         preview_builder=build_preview,
         description="A printable and interactive word-search grid.",
-        play_script="/plugins/word_search/static/word-search.js?v=17",
+        play_script="/plugins/word_search/static/word-search.js?v=18",
         supports_print=True,
         supports_web_play=True,
         source_requirements=("word_bank",),
