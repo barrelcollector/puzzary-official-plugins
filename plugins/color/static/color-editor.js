@@ -1,38 +1,58 @@
 (() => {
   const DEFAULT_PALETTE = "#E74C3C Red\n#F39C12 Orange\n#F1C40F Yellow\n#2ECC71 Green\n#3498DB Blue\n#9B59B6 Purple";
-  let initialized = false;
+
+  function editorTarget() {
+    for (const form of document.querySelectorAll("form[data-generation-form], form[data-manual-form]")) {
+      const manual = form.hasAttribute("data-manual-form");
+      const type = form.querySelector(manual ? "[data-manual-puzzle-type]" : "[data-puzzle-type]");
+      const field = form.querySelector(manual ? '[name="manual_definition"]' : '[name="gen_definition"]');
+      if (type?.value === "color" && field && !field.dataset.colorEnhanced) return {form, field, manual};
+    }
+    return null;
+  }
 
   function start() {
-    const form = document.querySelector("form[data-manual-form]");
-    const type = form?.querySelector("[data-manual-puzzle-type]");
-    const field = form?.querySelector('[name="manual_definition"]');
-    if (!form || !type || type.value !== "color" || !field || field.dataset.colorEnhanced) return;
+    const target = editorTarget();
+    if (!target) return;
+    const {form, field, manual} = target;
     field.dataset.colorEnhanced = "true";
-    initialized = true;
+    field.dataset.summarySkip = "true";
     const editor = document.createElement("section");
     editor.className = "panel color-editor";
     editor.innerHTML = `
-      <style>.color-editor{display:grid;gap:1rem;margin:1rem 0}.color-editor-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem}.color-editor canvas{width:100%;height:auto;border:1px solid var(--border);background:#fff;touch-action:none}.color-editor-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.75rem}.color-editor-regions{max-height:18rem;overflow:auto;display:grid;gap:.35rem}.color-editor-region{display:grid;grid-template-columns:auto 1fr auto;gap:.5rem;align-items:center}.color-editor .notice{margin:0}</style>
-      <h3>Color Artwork Editor</h3>
-      <p class="muted">The original stays in this browser while you reprocess it. Saving embeds only the processed line art and region map.</p>
+      <style>.color-editor{display:grid;gap:1rem;margin:1rem 0}.color-editor-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem}.color-editor canvas{width:100%;height:auto;border:1px solid var(--border);background:#fff;touch-action:none}.color-editor-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.75rem}.color-editor-regions{max-height:18rem;overflow:auto;display:grid;gap:.35rem}.color-editor-region{display:grid;grid-template-columns:auto 1fr auto;gap:.5rem;align-items:center}.color-editor .notice{margin:0}.color-editor-advanced{border:1px solid var(--border);border-radius:.5rem;padding:.75rem}.color-editor-advanced>summary{cursor:pointer;font-weight:700}.color-definition-advanced{margin-top:1rem}.color-definition-advanced>summary{cursor:pointer;font-weight:700}</style>
+      <h3>Color Artwork</h3>
+      <p class="muted">Choose an image and Puzzary will prepare its fillable regions automatically. The original stays in this browser; the saved puzzle contains only the processed artwork.</p>
       <div class="color-editor-controls">
-        <label>Artwork file<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf" data-art-file></label>
+        <label>Artwork file<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf" data-art-file ${manual ? "" : "required"}></label>
         <label>PDF page<input type="number" min="1" max="100" value="1" data-pdf-page></label>
         <label>Mode<select data-art-mode><option value="free">Free Coloring</option><option value="numbers">Color by Numbers</option></select></label>
-        <label>Conversion<select data-conversion><option value="line">Preserve dark outlines</option><option value="color">Derive outlines from colors</option></select></label>
-        <label>Edge sensitivity<input type="range" min="10" max="120" value="42" data-sensitivity></label>
-        <label>Outline thickness<input type="range" min="1" max="5" value="2" data-thickness></label>
-        <label>Minimum region size<input type="number" min="10" max="10000" value="80" data-min-region></label>
-        <label><input type="checkbox" data-exclude-background checked> Exclude outside background</label>
         <label><input type="checkbox" data-custom checked> Allow custom colors</label>
         <label><input type="checkbox" data-feedback checked> Show incorrect-color feedback</label>
       </div>
       <label>Palette (one #RRGGBB and optional label per line)<textarea rows="6" data-palette>${DEFAULT_PALETTE}</textarea></label>
-      <div class="action-row"><button type="button" data-import>Import Artwork</button><button type="button" data-process disabled>Convert and Detect Regions</button><button type="button" class="ghost-button" data-redetect disabled>Redetect After Outline Edits</button><button type="button" class="ghost-button" data-outline-undo disabled>Undo Outline</button><button type="button" class="ghost-button" data-outline-redo disabled>Redo Outline</button><button type="button" class="ghost-button" data-reprocess disabled>Reset Conversion</button></div>
+      <div class="action-row"><button type="button" data-import>Import Again</button><button type="button" data-process disabled>Convert and Detect Regions</button></div>
       <p class="notice is-hidden" data-message role="status"></p>
       <div class="color-editor-grid"><div><h4>Original</h4><canvas data-original></canvas></div><div><h4>Processed line art</h4><canvas data-lines></canvas><label>Outline tool <select data-outline-tool><option value="none">Inspect</option><option value="draw">Close gaps / draw</option><option value="erase">Erase detail</option></select></label></div></div>
-      <div><h4>Detected regions</h4><div class="action-row"><button type="button" class="ghost-button" data-remove>Exclude Selected</button><button type="button" class="ghost-button" data-merge>Merge Selected</button><button type="button" class="ghost-button" data-split-x>Split Selected Vertically</button><button type="button" class="ghost-button" data-split-y>Split Selected Horizontally</button></div><div class="color-editor-regions" data-regions></div></div>`;
-    field.closest("label").before(editor);
+      <details class="color-editor-advanced"><summary>Advanced conversion and region editing</summary>
+        <div class="color-editor-controls">
+          <label>Conversion<select data-conversion><option value="line">Preserve dark outlines</option><option value="color">Derive outlines from colors</option></select></label>
+          <label>Edge sensitivity<input type="range" min="10" max="120" value="42" data-sensitivity></label>
+          <label>Outline thickness<input type="range" min="1" max="5" value="2" data-thickness></label>
+          <label>Minimum region size<input type="number" min="10" max="10000" value="80" data-min-region></label>
+          <label><input type="checkbox" data-exclude-background checked> Exclude outside background</label>
+        </div>
+        <div class="action-row"><button type="button" class="ghost-button" data-redetect disabled>Redetect After Outline Edits</button><button type="button" class="ghost-button" data-outline-undo disabled>Undo Outline</button><button type="button" class="ghost-button" data-outline-redo disabled>Redo Outline</button><button type="button" class="ghost-button" data-reprocess disabled>Reset Conversion</button></div>
+        <div><h4>Detected regions</h4><div class="action-row"><button type="button" class="ghost-button" data-remove>Exclude Selected</button><button type="button" class="ghost-button" data-merge>Merge Selected</button><button type="button" class="ghost-button" data-split-x>Split Selected Vertically</button><button type="button" class="ghost-button" data-split-y>Split Selected Horizontally</button></div><div class="color-editor-regions" data-regions></div></div>
+      </details>`;
+    const fieldLabel = field.closest("label");
+    fieldLabel.before(editor);
+    const definitionDetails = document.createElement("details");
+    definitionDetails.className = "color-definition-advanced";
+    const definitionSummary = document.createElement("summary");
+    definitionSummary.textContent = "Advanced generated region definition";
+    definitionDetails.append(definitionSummary, fieldLabel);
+    editor.after(definitionDetails);
 
     const originalCanvas = editor.querySelector("[data-original]");
     const lineCanvas = editor.querySelector("[data-lines]");
@@ -94,7 +114,37 @@
     function split(axis) {const ids=selected();if(ids.length!==1)return note("Select exactly one region to split.",true);const item=region(ids[0]),cut=item.label[axis],parts=[[],[]];item.runs.forEach(([y,a,b])=>{if(axis===0){if(a<cut)parts[0].push([y,a,Math.min(b,cut-1)]);if(b>=cut)parts[1].push([y,Math.max(a,cut),b]);}else parts[y<cut?0:1].push([y,a,b]);});if(parts.some(part=>!part.length))return note("That region cannot be split at its label point.",true);regions=regions.filter(r=>r!==item);parts.forEach((runs,i)=>regions.push({...item,id:`${item.id}_${i+1}`,runs,label:labelFor(runs)}));renderRegions();updateDefinition();}
     function labelFor(runs){let count=0,sx=0,sy=0;runs.forEach(([y,a,b])=>{const n=b-a+1;count+=n;sx+=(a+b)*n/2;sy+=y*n;});return[Math.round(sx/count),Math.round(sy/count)];}
 
-    editor.querySelector("[data-import]").addEventListener("click",async()=>{const file=editor.querySelector("[data-art-file]").files[0];if(!file)return note("Choose an artwork file first.",true);const formData=new FormData();formData.append("upload",file);formData.append("page",editor.querySelector("[data-pdf-page]").value);note("Validating artwork...");try{const response=await fetch("/api/color/editor-import",{method:"POST",body:formData});const result=await response.json();if(!response.ok)throw new Error(result.detail||"Import failed");sourceImage=new Image();sourceImage.onload=()=>{const scale=Math.min(1,600/sourceImage.naturalWidth,600/sourceImage.naturalHeight);const w=Math.max(16,Math.round(sourceImage.naturalWidth*scale)),h=Math.max(16,Math.round(sourceImage.naturalHeight*scale));[originalCanvas,lineCanvas].forEach(canvas=>{canvas.width=w;canvas.height=h;});originalContext.drawImage(sourceImage,0,0,w,h);sourceData=originalContext.getImageData(0,0,w,h);editor.querySelector("[data-process]").disabled=false;note(`Imported ${result.media_type}, ${result.width} x ${result.height}${result.pages>1?`, PDF page ${result.page} of ${result.pages}`:""}.`);};sourceImage.onerror=()=>note("The validated artwork could not be decoded by this browser.",true);sourceImage.src=result.data_url;}catch(error){note(error.message,true);}});
+    async function importArtwork() {
+      const file = editor.querySelector("[data-art-file]").files[0];
+      if (!file) return note("Choose an artwork file first.", true);
+      const formData = new FormData();
+      formData.append("upload", file);
+      formData.append("page", editor.querySelector("[data-pdf-page]").value);
+      note("Validating artwork...");
+      try {
+        const response = await fetch("/api/color/editor-import", {method: "POST", body: formData});
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || "Import failed");
+        sourceImage = new Image();
+        sourceImage.onload = () => {
+          const scale = Math.min(1, 600 / sourceImage.naturalWidth, 600 / sourceImage.naturalHeight);
+          const w = Math.max(16, Math.round(sourceImage.naturalWidth * scale));
+          const h = Math.max(16, Math.round(sourceImage.naturalHeight * scale));
+          [originalCanvas, lineCanvas].forEach((canvas) => { canvas.width = w; canvas.height = h; });
+          originalContext.clearRect(0, 0, w, h);
+          originalContext.drawImage(sourceImage, 0, 0, w, h);
+          sourceData = originalContext.getImageData(0, 0, w, h);
+          editor.querySelector("[data-process]").disabled = false;
+          processArtwork();
+        };
+        sourceImage.onerror = () => note("The validated artwork could not be decoded by this browser.", true);
+        sourceImage.src = result.data_url;
+      } catch (error) {
+        note(error.message, true);
+      }
+    }
+    editor.querySelector("[data-art-file]").addEventListener("change", importArtwork);
+    editor.querySelector("[data-import]").addEventListener("click", importArtwork);
     function processArtwork(){const w=originalCanvas.width,h=originalCanvas.height,data=sourceData.data,sensitivity=Number(editor.querySelector("[data-sensitivity]").value),method=editor.querySelector("[data-conversion]").value;boundary=new Uint8Array(w*h);boundaryUndo=[];boundaryRedo=[];const luminance=i=>.299*data[i*4]+.587*data[i*4+1]+.114*data[i*4+2];for(let y=0;y<h;y+=1)for(let x=0;x<w;x+=1){const i=y*w+x;if(method==="line")boundary[i]=luminance(i)<sensitivity*2;else{const right=x+1<w?i+1:i,down=y+1<h?i+w:i;const delta=Math.max(Math.abs(data[i*4]-data[right*4])+Math.abs(data[i*4+1]-data[right*4+1])+Math.abs(data[i*4+2]-data[right*4+2]),Math.abs(data[i*4]-data[down*4])+Math.abs(data[i*4+1]-data[down*4+1])+Math.abs(data[i*4+2]-data[down*4+2]));boundary[i]=delta>sensitivity*3||luminance(i)<35;}}const thickness=Number(editor.querySelector("[data-thickness]").value);for(let pass=1;pass<thickness;pass+=1){const copy=boundary.slice();for(let i=0;i<copy.length;i+=1)if(copy[i])for(const n of [i-1,i+1,i-w,i+w])if(n>=0&&n<boundary.length)boundary[n]=1;}renderBoundary();detect();editor.querySelector("[data-redetect]").disabled=false;editor.querySelector("[data-reprocess]").disabled=false;}
     editor.querySelector("[data-process]").addEventListener("click",processArtwork);
     editor.querySelector("[data-reprocess]").addEventListener("click",processArtwork);

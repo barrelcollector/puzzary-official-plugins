@@ -80,6 +80,9 @@ assert module.image_dimensions(png, "image/png") == (16, 16)
 plugin = registered[-1]
 assert plugin.slug == "color" and plugin.supports_offline and plugin.offline_progress_fields == ("answers",)
 assert plugin.manual_builder is module.manual and plugin.router is module.router
+assert plugin.generation_fields[0].required is True
+assert 'form[data-generation-form]' in (PACKAGE / "static" / "color-editor.js").read_text(encoding="utf-8")
+assert "mix-blend-mode:multiply" in (PACKAGE / "templates" / "puzzle_types" / "color.html").read_text(encoding="utf-8")
 for relative in (
     "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
     "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",
