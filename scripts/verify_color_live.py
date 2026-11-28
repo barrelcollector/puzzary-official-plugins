@@ -77,20 +77,24 @@ try:
         else: raise RuntimeError("Color QA server did not start")
         imported = context.request.post(base + "/api/color/editor-import", multipart={"upload": {"name": "fixture.png", "mimeType": "image/png", "buffer": png}, "page": "1"})
         assert imported.ok and imported.json()["width"] == 16
-        created = context.request.post(base + "/admin/puzzles/manual", form={
-            "puzzle_type": "color", "title": "Editor-created Color", "theme": "editor",
-            "difficulty": "manual", "editor_mode": "helper", "manual_definition": json.dumps(definition),
-            "draft": "true", "visibility": "public", "offline_allowed": "true",
-        })
-        assert created.ok and "/admin/puzzles/" in created.url and created.url.endswith("/edit?message=Manual%20puzzle%20saved.")
-
-        editor_page = context.new_page(); editor_page.set_default_timeout(5000); assert editor_page.goto(created.url).ok
+        editor_page = context.new_page(); editor_page.set_default_timeout(5000); assert editor_page.goto(base + "/admin/generate").ok
+        assert editor_page.locator('a[href="/admin/puzzles/manual"]', has_text="Open Advanced Puzzle Builder").count() == 1
+        editor_page.locator("[data-puzzle-type]").select_option("color")
+        editor_page.locator("[data-wizard-next]").click()
+        editor_page.locator("[data-wizard-next]").click()
         assert editor_page.locator(".color-editor").is_visible()
+        assert editor_page.locator("[data-art-file]").get_attribute("required") is not None
+        assert editor_page.locator(".color-editor-advanced").evaluate("node => !node.open")
+        assert editor_page.locator(".color-definition-advanced").evaluate("node => !node.open")
         svg_fixture = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect x="2" y="2" width="196" height="196" fill="white" stroke="black" stroke-width="5"/><path d="M100 2V198M2 100H198" stroke="black" stroke-width="5"/></svg>'
         editor_page.locator("[data-art-file]").set_input_files({"name": "editor.svg", "mimeType": "image/svg+xml", "buffer": svg_fixture})
-        editor_page.locator("[data-import]").click(); editor_page.locator("[data-message]").filter(has_text="Imported").wait_for()
-        editor_page.locator("[data-process]").click(); editor_page.locator("[data-message]").filter(has_text="fillable regions detected").wait_for()
-        assert "puzzary.color.v1" in editor_page.locator('[name="manual_definition"]').input_value()
+        editor_page.locator("[data-message]").filter(has_text="fillable regions detected").wait_for()
+        assert "puzzary.color.v1" in editor_page.locator('[name="gen_definition"]').input_value()
+        editor_page.locator("[data-wizard-next]").click()
+        editor_page.locator("[data-wizard-next]").click()
+        assert "Color artwork and regions" not in editor_page.locator("[data-generation-summary]").inner_text()
+        with editor_page.expect_navigation(): editor_page.locator("[data-wizard-submit]").click()
+        assert "/puzzles/" in editor_page.url
         editor_page.close()
 
         page = context.new_page(); page.set_default_timeout(5000); response = page.goto(base + "/puzzles/color-numbered"); assert response.ok, response.status
@@ -99,6 +103,7 @@ try:
         page.wait_for_timeout(400); page.reload()
         assert page.locator(".color-status").inner_text().startswith("1 of 2")
         assert page.locator("canvas").evaluate("node => node.getContext('2d').getImageData(2,2,1,1).data[0]") == 255
+        assert page.locator(".color-stage img").evaluate("node => getComputedStyle(node).mixBlendMode") == "multiply"
         page.locator(".color-play details summary").click(); page.locator('[data-color="#0000FF"]').click(); page.locator('[data-region-button="right"]').click(); page.locator("[data-check]").click()
         assert "complete" in page.locator(".color-status").inner_text().lower()
         page.locator("[data-undo]").click(); assert page.locator("[data-redo]").is_enabled()
@@ -114,4 +119,4 @@ finally:
     if server.poll() is None:
         server.terminate(); server.wait(timeout=15)
 
-print("Color image import, click and keyboard fills, persistence, completion, undo/redo, print rendering, and mobile layout passed.")
+print("Color guided generation, visible fills, click and keyboard progress, completion, undo/redo, print rendering, and mobile layout passed.")
