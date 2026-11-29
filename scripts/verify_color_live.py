@@ -83,7 +83,7 @@ try:
         pdf_imported = context.request.post(base + "/api/color/editor-import", multipart={"upload": {"name": "fixture.pdf", "mimeType": "application/pdf", "buffer": pdf_buffer.getvalue()}, "page": "1"})
         assert pdf_imported.ok and pdf_imported.json()["width"] == 32 and pdf_imported.json()["height"] == 24
         editor_page = context.new_page(); editor_page.set_default_timeout(5000); assert editor_page.goto(base + "/admin/generate").ok
-        assert editor_page.locator('a[href="/admin/puzzles/manual"]', has_text="Open Advanced Puzzle Builder").count() == 1
+        assert editor_page.locator('a[data-creation-mode="manual"]', has_text="Advanced / Manual").count() == 1
         editor_page.locator("[data-puzzle-type]").select_option("color")
         editor_page.locator("[data-wizard-next]").click()
         editor_page.locator("[data-wizard-next]").click()

@@ -76,6 +76,33 @@ free = dict(definition); free["mode"] = "free"; free["regions"] = [{**item, "tar
 free_built = module.manual({"definition": json.dumps(free)})
 assert module.count_progress({"answers": {"__complete": "1"}}, free_built.solution_payload) == (1, 1)
 
+# Group Solve accepts only normalized shared region fills, clears a stale Free
+# completion marker after an edit, and reserves destructive reset for hosts.
+shared = module.collaboration({}, {"kind": "patch", "changes": {"left": "#ff0000"}}, built.solution_payload)
+assert shared == {"answers": {"left": "#FF0000"}}
+shared = module.collaboration(shared, {"kind": "patch", "changes": {"right": "#0000ff"}}, built.solution_payload)
+assert module.count_progress(shared, built.solution_payload) == (2, 2)
+assert module.collaboration(shared, {"kind": "check", "changes": {}}, built.solution_payload) == shared
+for changes in ({"missing": "#FF0000"}, {"left": "red"}, {"__complete": "1"}):
+    try:
+        module.collaboration(shared, {"kind": "patch", "changes": changes}, built.solution_payload)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"Invalid shared Color change accepted: {changes}")
+
+free_shared = module.collaboration({}, {"kind": "patch", "changes": {"__complete": "1"}}, free_built.solution_payload)
+assert module.count_progress(free_shared, free_built.solution_payload) == (1, 1)
+free_shared = module.collaboration(free_shared, {"kind": "patch", "changes": {"left": "#abcdef"}}, free_built.solution_payload)
+assert free_shared == {"answers": {"left": "#ABCDEF"}}
+try:
+    module.collaboration(shared, {"kind": "reset", "changes": {}, "_can_moderate": False}, built.solution_payload)
+except ValueError as error:
+    assert "host or a moderator" in str(error)
+else:
+    raise AssertionError("A participant reset shared Color progress")
+assert module.collaboration(shared, {"kind": "reset", "changes": {}, "_can_moderate": True}, built.solution_payload) == {"answers": {}}
+
 svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><script>alert(1)</script><rect width="100" height="80" onclick="bad()" fill="white"/></svg>'
 cleaned, width, height = module.sanitize_svg(svg)
 assert (width, height) == (100, 80) and b"script" not in cleaned and b"onclick" not in cleaned and b"viewBox" in cleaned
@@ -90,6 +117,7 @@ assert module.image_dimensions(pdf_image, pdf_media_type) == (32, 24)
 plugin = registered[-1]
 assert plugin.slug == "color" and plugin.supports_offline and plugin.offline_progress_fields == ("answers",)
 assert plugin.manual_builder is module.manual and plugin.router is module.router
+assert plugin.collaboration is module.collaboration and plugin.collaboration_value_limit == 7
 assert plugin.generation_fields[0].required is True
 assert 'form[data-generation-form]' in (PACKAGE / "static" / "color-editor.js").read_text(encoding="utf-8")
 assert "mix-blend-mode:multiply" in (PACKAGE / "templates" / "puzzle_types" / "color.html").read_text(encoding="utf-8")
@@ -99,4 +127,4 @@ for relative in (
 ):
     assert (PACKAGE / relative).is_file(), relative
 
-print("Color validates artwork and PDF imports, supports both modes, merges fills, checks completion, sanitizes SVG, prints, and declares offline play.")
+print("Color validates imports and both modes, shares safe Group Solve fills and host resets, sanitizes SVG, prints, and declares offline play.")
