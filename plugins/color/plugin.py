@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from copy import deepcopy
 from io import BytesIO
 from types import SimpleNamespace
 from typing import Any
@@ -312,6 +313,42 @@ def normalized_answers(payload: Any, solution: dict) -> dict[str, str]:
     return result
 
 
+def collaboration(state: dict, action: dict, solution: dict) -> dict:
+    """Apply one authoritative Group Solve action to shared Color state."""
+    result = deepcopy(state if isinstance(state, dict) else {})
+    answers = normalized_answers(SimpleNamespace(answers=result.get("answers", {})), solution)
+    kind = str(action.get("kind", "patch"))
+    if kind == "reset":
+        if not action.get("_can_moderate"):
+            raise ValueError("Only the group host or a moderator can reset the shared artwork.")
+        return {"answers": {}}
+    if kind == "check":
+        if action.get("changes"):
+            raise ValueError("Color checking does not change shared regions.")
+        result["answers"] = answers
+        return result
+    if kind != "patch":
+        raise ValueError("Unsupported Color group action.")
+
+    valid_regions = set(solution.get("region_ids", []))
+    mode = solution.get("mode")
+    for raw_key, raw_value in action.get("changes", {}).items():
+        key, value = str(raw_key), str(raw_value).upper()
+        if key == "__complete":
+            if mode != "free" or value not in {"", "1"}:
+                raise ValueError("Invalid shared completion state.")
+        elif key not in valid_regions or (value and not COLOR.fullmatch(value)):
+            raise ValueError("Invalid Color region update.")
+        if value:
+            answers[key] = value
+        else:
+            answers.pop(key, None)
+        if key != "__complete":
+            answers.pop("__complete", None)
+    result["answers"] = answers
+    return result
+
+
 def normalize_progress(payload: Any, solution: dict) -> dict:
     return {"answers": normalized_answers(payload, solution)}
 
@@ -373,7 +410,8 @@ register_puzzle_type(PuzzleType(
     generation_fields=(GenerationField("definition", "Color artwork and regions", "textarea", required=True, help_text="Choose an artwork file in the Color editor. Advanced users can inspect or edit the generated definition."),),
     manual_editor_fields=(GenerationField("definition", "Artwork and regions", "textarea", required=True, help_text="Use the artwork editor below, or edit the versioned JSON definition directly."),),
     manual_builder=manual, manual_editor_script="/plugins/color/static/color-editor.js?v=2",
-    play_script="/plugins/color/static/color.js?v=2", router=router, preview_builder=preview,
+    play_script="/plugins/color/static/color.js?v=3", router=router, preview_builder=preview,
+    collaboration=collaboration, collaboration_value_limit=7,
     private_metadata_keys=("manual_editor_options",), supports_solution_reveal=False,
     print_layout=PrintLayout(slug="color", sheet_class="print-layout-color", page_size="letter", include_open_link=False, instructions="Color the artwork.", max_width_px=900),
     **offline,

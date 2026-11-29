@@ -27,6 +27,6 @@
       <img src="{{ play_payload.line_art }}" alt="Coloring page line art" draggable="false">
     </div>
   </div>
-  <details><summary>Keyboard region list</summary><div class="color-region-list">{% for region in play_payload.regions %}<button type="button" data-region-button="{{ region.id }}">Region {{ loop.index }}{% if play_payload.mode == 'numbers' %} (number {{ region.number }}){% endif %}</button>{% endfor %}</div></details>
+  <details><summary>Keyboard region list</summary><div class="color-region-list">{% for region in play_payload.regions %}<button type="button" data-key="{{ region.id }}" data-region-button="{{ region.id }}">Region {{ loop.index }}{% if play_payload.mode == 'numbers' %} (number {{ region.number }}){% endif %}</button>{% endfor %}</div></details>
   <p class="muted color-status" role="status" aria-live="polite"></p>
 </div>
