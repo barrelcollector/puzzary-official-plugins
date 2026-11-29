@@ -6,8 +6,11 @@ import importlib.util
 import json
 import sys
 import types
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+
+from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +81,12 @@ cleaned, width, height = module.sanitize_svg(svg)
 assert (width, height) == (100, 80) and b"script" not in cleaned and b"onclick" not in cleaned and b"viewBox" in cleaned
 assert module.image_dimensions(png, "image/png") == (16, 16)
 
+pdf_buffer = BytesIO()
+Image.new("RGB", (32, 24), "white").save(pdf_buffer, format="PDF")
+pdf_image, pdf_media_type, pdf_pages = module.extract_pdf_image(pdf_buffer.getvalue(), 1)
+assert pdf_pages == 1 and pdf_media_type in {"image/jpeg", "image/png"}
+assert module.image_dimensions(pdf_image, pdf_media_type) == (32, 24)
+
 plugin = registered[-1]
 assert plugin.slug == "color" and plugin.supports_offline and plugin.offline_progress_fields == ("answers",)
 assert plugin.manual_builder is module.manual and plugin.router is module.router
@@ -90,4 +99,4 @@ for relative in (
 ):
     assert (PACKAGE / relative).is_file(), relative
 
-print("Color validates artwork and regions, supports both modes, merges fills, checks completion, sanitizes SVG, prints, and declares offline play.")
+print("Color validates artwork and PDF imports, supports both modes, merges fills, checks completion, sanitizes SVG, prints, and declares offline play.")

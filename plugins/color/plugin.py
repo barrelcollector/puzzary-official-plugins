@@ -129,6 +129,23 @@ def data_url(data: bytes, media_type: str) -> str:
     return f"data:{media_type};base64,{base64.b64encode(data).decode('ascii')}"
 
 
+def extract_pdf_image(raw: bytes, page: int) -> tuple[bytes, str, int]:
+    reader = PdfReader(BytesIO(raw), strict=True)
+    pages = len(reader.pages)
+    if not 1 <= pages <= 100 or not 1 <= page <= pages:
+        raise ValueError("Choose a PDF page between 1 and the document page count")
+    try:
+        images = list(reader.pages[page - 1].images)
+    except ImportError as error:
+        raise ValueError("PDF image extraction is unavailable in this Puzzary installation") from error
+    if not images:
+        raise ValueError("This PDF page has no extractable raster image; export the page to PNG or SVG first")
+    largest = max(images, key=lambda image: len(image.data))
+    suffix = str(largest.name).lower().rsplit(".", 1)[-1]
+    media_type = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}.get(suffix, "")
+    return largest.data, media_type, pages
+
+
 @router.post("/api/color/editor-import", name="color_editor_import")
 async def editor_import(
     request: Request,
@@ -144,17 +161,7 @@ async def editor_import(
     pages = 1
     try:
         if media_type == "application/pdf" or raw.startswith(b"%PDF-"):
-            reader = PdfReader(BytesIO(raw), strict=True)
-            pages = len(reader.pages)
-            if not 1 <= pages <= 100 or not 1 <= page <= pages:
-                raise ValueError("Choose a PDF page between 1 and the document page count")
-            images = list(reader.pages[page - 1].images)
-            if not images:
-                raise ValueError("This PDF page has no extractable raster image; export the page to PNG or SVG first")
-            largest = max(images, key=lambda image: len(image.data))
-            raw = largest.data
-            suffix = str(largest.name).lower().rsplit(".", 1)[-1]
-            media_type = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}.get(suffix, "")
+            raw, media_type, pages = extract_pdf_image(raw, page)
         raw, media_type, width, height = validated_image(raw, media_type)
     except (ValueError, ElementTree.ParseError, PdfReadError, OSError) as error:
         raise HTTPException(422, str(error)) from error
