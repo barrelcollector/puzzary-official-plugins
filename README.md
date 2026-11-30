@@ -10,6 +10,7 @@ browser assets.
 - Color (`plugins/color`)
 - Cross Equations (`plugins/cross_equations`)
 - Crossword (`plugins/crossword`)
+- Jigsaw (`plugins/jigsaw`)
 - Maze (`plugins/maze`)
 - Minesweeper (`plugins/minesweeper`)
 - Nonogram (`plugins/nonogram`)
