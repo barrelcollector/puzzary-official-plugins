@@ -55,7 +55,8 @@ free = plugin.manual_builder({"definition": json.dumps(free_definition), "_theme
 Base.metadata.drop_all(engine); Base.metadata.create_all(engine)
 with SessionLocal() as db:
     user = User(display_name="Color Player", is_admin=True, is_active=True, session_version=1, password_hash=hash_password("Account-test-123"))
-    db.add(user); db.flush(); user_id = user.id
+    peer = User(display_name="Color Peer", is_admin=True, is_active=True, session_version=1, password_hash=hash_password("Account-test-456"))
+    db.add_all([user, peer]); db.flush(); user_id = user.id; peer_id = peer.id
     for puzzle_id, item in (("color-numbered", numbered), ("color-free", free)):
         db.add(Puzzle(id=puzzle_id, puzzle_type="color", title=item.title, theme="qa", difficulty="manual", prompt=item.prompt,
                       print_payload=item.print_payload, play_payload=item.play_payload, solution_payload=item.solution_payload,
@@ -63,8 +64,12 @@ with SessionLocal() as db:
     db.commit()
 
 
-payload = base64.b64encode(json.dumps({"user_id": user_id, "session_version": 1}).encode())
-cookie = TimestampSigner(SESSION_SECRET).sign(payload).decode()
+def session_cookie(account_id: int) -> str:
+    payload = base64.b64encode(json.dumps({"user_id": account_id, "session_version": 1}).encode())
+    return TimestampSigner(SESSION_SECRET).sign(payload).decode()
+
+
+cookie = session_cookie(user_id)
 base = "http://127.0.0.1:8912"
 server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8912"], cwd=CORE_ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
@@ -119,9 +124,67 @@ try:
         page.locator('[data-region-button="left"]').click(); page.locator("[data-complete]").click(); page.wait_for_timeout(400); page.reload()
         assert "marked complete" in page.locator(".color-status").inner_text().lower()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        def assert_pointer_alignment(puzzle_id: str) -> None:
+            created = context.request.post(base + f"/api/puzzles/{puzzle_id}/groups", data={
+                "participant_limit": 2, "approval_required": False, "allow_guests": False,
+                "password": "", "remove_password": False, "public_lobby": False, "puzzle_options": {},
+            })
+            assert created.ok, created.text()
+            group = created.json()
+            peer_context = browser.new_context(viewport={"width": 1180, "height": 900}, device_scale_factor=2)
+            peer_context.add_cookies([{"name": "session", "value": session_cookie(peer_id), "url": base}])
+            joined = peer_context.request.post(base + "/api/groups/join", data={"code": group["code"]})
+            assert joined.ok, joined.text()
+            host_page = context.new_page(); peer_page = peer_context.new_page()
+            host_page.set_default_timeout(7000); peer_page.set_default_timeout(7000)
+            assert host_page.goto(base + group["url"]).ok
+            assert peer_page.goto(base + joined.json()["url"]).ok
+            host_page.locator(".color-stage-wrap").scroll_into_view_if_needed()
+            peer_page.locator(".color-stage-wrap").scroll_into_view_if_needed()
+            host_page.locator("[data-zoom]").evaluate("node => {node.value='200'; node.dispatchEvent(new Event('input',{bubbles:true}));}")
+            peer_page.locator("[data-zoom]").evaluate("node => {node.value='125'; node.dispatchEvent(new Event('input',{bubbles:true}));}")
+            normalized = {"x": .35, "y": .3}
+
+            def center_point(target_page) -> dict:
+                return target_page.locator(".color-stage-wrap").evaluate("""(wrap, point) => {
+                    const canvas=wrap.querySelector('canvas');
+                    wrap.scrollLeft=Math.max(0,canvas.scrollWidth*point.x-wrap.clientWidth/2);
+                    wrap.scrollTop=Math.max(0,canvas.scrollHeight*point.y-wrap.clientHeight/2);
+                    const box=canvas.getBoundingClientRect();
+                    return {x:box.left+box.width*point.x,y:box.top+box.height*point.y};
+                }""", normalized)
+
+            host_point = center_point(host_page); center_point(peer_page)
+            host_page.mouse.move(host_point["x"], host_point["y"])
+            pointer = peer_page.locator(f'.group-player-pointer[data-user="{user_id}"]')
+            pointer.wait_for(state="visible")
+            peer_page.wait_for_timeout(350)
+
+            def assert_near_expected() -> None:
+                expected = peer_page.locator(".color-stage canvas").evaluate("""(canvas, point) => {
+                    const box=canvas.getBoundingClientRect();
+                    return {x:box.left+box.width*point.x,y:box.top+box.height*point.y};
+                }""", normalized)
+                actual = pointer.bounding_box()
+                assert actual is not None
+                assert abs(actual["x"] - expected["x"]) < 5, (puzzle_id, actual, expected)
+                assert abs(actual["y"] - expected["y"]) < 5, (puzzle_id, actual, expected)
+
+            assert_near_expected()
+            peer_page.locator("[data-zoom]").evaluate("node => {node.value='200'; node.dispatchEvent(new Event('input',{bubbles:true}));}")
+            center_point(peer_page); peer_page.set_viewport_size({"width": 760, "height": 720}); center_point(peer_page)
+            peer_page.wait_for_timeout(350); assert_near_expected()
+            peer_page.locator(".color-stage-wrap").evaluate("wrap => {wrap.scrollLeft=wrap.scrollWidth-wrap.clientWidth;}")
+            pointer.wait_for(state="hidden")
+            center_point(peer_page); pointer.wait_for(state="visible"); peer_page.wait_for_timeout(200); assert_near_expected()
+            host_page.close(); peer_page.close(); peer_context.close()
+
+        assert_pointer_alignment("color-numbered")
+        assert_pointer_alignment("color-free")
         browser.close()
 finally:
     if server.poll() is None:
         server.terminate(); server.wait(timeout=15)
 
-print("Color guided generation, visible fills, click and keyboard progress, completion, undo/redo, print rendering, and mobile layout passed.")
+print("Color guided generation, visible fills, click and keyboard progress, completion, undo/redo, print rendering, mobile layout, and two-client artwork cursor alignment passed.")

@@ -193,6 +193,7 @@
   if (group) {
     group.register({
       read() { return {...answers}; },
+      pointerSurface() { return {element: canvas, clip: canvas.closest(".color-stage-wrap")}; },
       scope(values) {
         const allowed = new Set(regions.map((region) => region.id));
         if (mode === "free") allowed.add("__complete");

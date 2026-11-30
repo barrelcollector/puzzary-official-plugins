@@ -24,3 +24,7 @@ participant's newer work. Only the host or a moderator can reset the shared
 artwork. Free Coloring shares its Mark Complete state; Color by Numbers checks
 the shared fills against the legend. Group Solve requires a connection even
 though individual Color puzzles support offline play.
+
+Remote pointers use artwork-relative coordinates, so each participant sees the
+same point after applying their own viewport size, zoom, scroll position, and
+pixel density. Pointers outside the visible artwork viewport are clipped.
