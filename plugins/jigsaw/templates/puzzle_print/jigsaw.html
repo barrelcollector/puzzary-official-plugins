@@ -1,0 +1,8 @@
+<style>
+  .jigsaw-print{position:relative;width:100%;max-width:8in;margin:auto;break-inside:avoid}.jigsaw-print img{display:block;width:100%;height:auto}.jigsaw-print-grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(var(--columns),1fr);grid-template-rows:repeat(var(--rows),1fr)}.jigsaw-print-grid span{border:.7pt dashed #222}.jigsaw-print-note{margin-top:.18in;text-align:center;color:#222}
+</style>
+<div class="jigsaw-print" style="--rows:{{ print_payload.rows }};--columns:{{ print_payload.columns }}">
+  <img src="{{ print_payload.image }}" alt="{{ print_payload.image_alt }}">
+  <div class="jigsaw-print-grid" aria-hidden="true">{% for piece in print_payload.pieces %}<span></span>{% endfor %}</div>
+</div>
+<p class="jigsaw-print-note">Cut along the dashed grid, shuffle the pieces, and rebuild the picture.</p>

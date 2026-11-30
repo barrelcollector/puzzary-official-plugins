@@ -121,10 +121,13 @@ assert plugin.collaboration is module.collaboration and plugin.collaboration_val
 assert plugin.generation_fields[0].required is True
 assert 'form[data-generation-form]' in (PACKAGE / "static" / "color-editor.js").read_text(encoding="utf-8")
 assert "mix-blend-mode:multiply" in (PACKAGE / "templates" / "puzzle_types" / "color.html").read_text(encoding="utf-8")
+color_script = (PACKAGE / "static" / "color.js").read_text(encoding="utf-8")
+assert 'pointerSurface() { return {element: canvas' in color_script
+assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.5"
 for relative in (
     "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
     "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",
 ):
     assert (PACKAGE / relative).is_file(), relative
 
-print("Color validates imports and both modes, shares safe Group Solve fills and host resets, sanitizes SVG, prints, and declares offline play.")
+print("Color validates imports and both modes, shares safe Group Solve fills, artwork-relative pointers and host resets, sanitizes SVG, prints, and declares offline play.")

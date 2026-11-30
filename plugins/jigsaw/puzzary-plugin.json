@@ -1,0 +1,12 @@
+{
+  "schema": "puzzary.plugin.v1",
+  "api_version": "1",
+  "slug": "jigsaw",
+  "name": "Jigsaw",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "entrypoint": "plugin.py",
+  "templates": "templates",
+  "static": "static",
+  "homepage": "https://github.com/barrelcollector/puzzary-official-plugins/tree/main/plugins/jigsaw"
+}
