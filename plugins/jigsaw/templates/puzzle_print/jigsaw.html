@@ -1,8 +1,8 @@
 <style>
-  .jigsaw-print{position:relative;width:100%;max-width:8in;margin:auto;break-inside:avoid}.jigsaw-print img{display:block;width:100%;height:auto}.jigsaw-print-grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(var(--columns),1fr);grid-template-rows:repeat(var(--rows),1fr)}.jigsaw-print-grid span{border:.7pt dashed #222}.jigsaw-print-note{margin-top:.18in;text-align:center;color:#222}
+  .jigsaw-print{position:relative;width:100%;max-width:8in;margin:auto;break-inside:avoid}.jigsaw-print img{display:block;width:100%;height:auto}.jigsaw-print-grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(var(--columns),1fr);grid-template-rows:repeat(var(--rows),1fr)}.jigsaw-print-grid span{border:.7pt dashed #222}.jigsaw-print-paths{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.jigsaw-print-paths path{fill:none;stroke:#222;stroke-width:.8;vector-effect:non-scaling-stroke}.jigsaw-print-note{margin-top:.18in;text-align:center;color:#222}
 </style>
 <div class="jigsaw-print" style="--rows:{{ print_payload.rows }};--columns:{{ print_payload.columns }}">
   <img src="{{ print_payload.image }}" alt="{{ print_payload.image_alt }}">
-  <div class="jigsaw-print-grid" aria-hidden="true">{% for piece in print_payload.pieces %}<span></span>{% endfor %}</div>
+  {% if print_payload.edge_style | default('rectangular') == 'traditional' %}<svg class="jigsaw-print-paths" viewBox="0 0 {{ print_payload.columns * 100 }} {{ print_payload.rows * 100 }}" preserveAspectRatio="none" aria-hidden="true">{% for piece in print_payload.pieces %}<path d="{{ piece.path }}" transform="translate({{ piece.column * 100 - 10 }} {{ piece.row * 100 - 10 }})"></path>{% endfor %}</svg>{% else %}<div class="jigsaw-print-grid" aria-hidden="true">{% for piece in print_payload.pieces %}<span></span>{% endfor %}</div>{% endif %}
 </div>
-<p class="jigsaw-print-note">Cut along the dashed grid, shuffle the pieces, and rebuild the picture.</p>
+<p class="jigsaw-print-note">{% if print_payload.edge_style | default('rectangular') == 'traditional' %}Cut along the piece outlines, shuffle the pieces, and rebuild the picture.{% else %}Cut along the dashed grid, shuffle the pieces, and rebuild the picture.{% endif %}</p>

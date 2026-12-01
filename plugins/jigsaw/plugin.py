@@ -22,6 +22,11 @@ SVG_ATTRS = {
     "font-size", "font-family", "text-anchor", "dominant-baseline",
 }
 GRID_OPTIONS = {"3x3": (3, 3), "4x4": (4, 4), "5x5": (5, 5), "6x6": (6, 6)}
+EDGE_PRESETS = {
+    "simple": {"position": (0.47, 0.53), "width": (0.27, 0.30), "depth": (0.075, 0.09), "curve": (0.45, 0.55)},
+    "varied": {"position": (0.38, 0.62), "width": (0.24, 0.34), "depth": (0.08, 0.12), "curve": (0.35, 0.65)},
+    "bold": {"position": (0.34, 0.66), "width": (0.22, 0.38), "depth": (0.10, 0.14), "curve": (0.30, 0.70)},
+}
 
 
 def image_dimensions(data: bytes, media_type: str) -> tuple[int, int]:
@@ -123,21 +128,147 @@ def starter_image() -> str:
     return f"data:image/svg+xml;base64,{base64.b64encode(svg).decode('ascii')}"
 
 
-def build_puzzle(image_value: Any, rows: int, columns: int, title: str, alt: str, seed: str) -> GeneratedPuzzle:
+def option_enabled(value: Any, default: bool = False) -> bool:
+    if value is None or str(value).strip() == "":
+        return default
+    return str(value).strip().lower() in {"1", "true", "yes", "on", "show", "shown"}
+
+
+def bounded_number(value: Any, default: int, minimum: int, maximum: int) -> int:
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError):
+        number = default
+    return max(minimum, min(maximum, number))
+
+
+def generated_edges(rows: int, columns: int, seed: str, complexity: str) -> dict[str, dict[str, float | int]]:
+    complexity = complexity if complexity in EDGE_PRESETS else "varied"
+    bounds = EDGE_PRESETS[complexity]
+    rng = random.Random(f"jigsaw-edges-v1:{seed}:{rows}x{columns}:{complexity}")
+    edges: dict[str, dict[str, float | int]] = {}
+    for orientation, row_count, column_count in (("h", rows - 1, columns), ("v", rows, columns - 1)):
+        for row in range(row_count):
+            for column in range(column_count):
+                edges[f"{orientation}:{row}:{column}"] = {
+                    "direction": rng.choice((-1, 1)),
+                    "position": round(rng.uniform(*bounds["position"]), 4),
+                    "width": round(rng.uniform(*bounds["width"]), 4),
+                    "depth": round(rng.uniform(*bounds["depth"]), 4),
+                    "curve": round(rng.uniform(*bounds["curve"]), 4),
+                }
+    return edges
+
+
+def _number(value: float) -> str:
+    return f"{value:.3f}".rstrip("0").rstrip(".")
+
+
+def _horizontal_edge(y: float, spec: dict[str, Any] | None, outward: bool, reverse: bool) -> str:
+    if not spec:
+        return f"L{10 if reverse else 110} {_number(y)}"
+    center = 10 + float(spec["position"]) * 100
+    half = float(spec["width"]) * 50
+    start, end = center - half, center + half
+    control = half * float(spec["curve"])
+    shoulder = half * 0.55
+    tip = y + float(spec["depth"]) * 100 * (1 if outward else -1)
+    if y == 10:
+        tip = y - float(spec["depth"]) * 100 * (1 if outward else -1)
+    if reverse:
+        return (
+            f"L{_number(end)} {_number(y)} C{_number(end-control)} {_number(y)} "
+            f"{_number(center+shoulder)} {_number(tip)} {_number(center)} {_number(tip)} "
+            f"C{_number(center-shoulder)} {_number(tip)} {_number(start+control)} {_number(y)} "
+            f"{_number(start)} {_number(y)} L10 {_number(y)}"
+        )
+    return (
+        f"L{_number(start)} {_number(y)} C{_number(start+control)} {_number(y)} "
+        f"{_number(center-shoulder)} {_number(tip)} {_number(center)} {_number(tip)} "
+        f"C{_number(center+shoulder)} {_number(tip)} {_number(end-control)} {_number(y)} "
+        f"{_number(end)} {_number(y)} L110 {_number(y)}"
+    )
+
+
+def _vertical_edge(x: float, spec: dict[str, Any] | None, outward: bool, reverse: bool) -> str:
+    if not spec:
+        return f"L{_number(x)} {10 if reverse else 110}"
+    center = 10 + float(spec["position"]) * 100
+    half = float(spec["width"]) * 50
+    start, end = center - half, center + half
+    control = half * float(spec["curve"])
+    shoulder = half * 0.55
+    tip = x + float(spec["depth"]) * 100 * (1 if outward else -1)
+    if x == 10:
+        tip = x - float(spec["depth"]) * 100 * (1 if outward else -1)
+    if reverse:
+        return (
+            f"L{_number(x)} {_number(end)} C{_number(x)} {_number(end-control)} "
+            f"{_number(tip)} {_number(center+shoulder)} {_number(tip)} {_number(center)} "
+            f"C{_number(tip)} {_number(center-shoulder)} {_number(x)} {_number(start+control)} "
+            f"{_number(x)} {_number(start)} L{_number(x)} 10"
+        )
+    return (
+        f"L{_number(x)} {_number(start)} C{_number(x)} {_number(start+control)} "
+        f"{_number(tip)} {_number(center-shoulder)} {_number(tip)} {_number(center)} "
+        f"C{_number(tip)} {_number(center+shoulder)} {_number(x)} {_number(end-control)} "
+        f"{_number(x)} {_number(end)} L{_number(x)} 110"
+    )
+
+
+def piece_path(row: int, column: int, rows: int, columns: int, edges: dict[str, dict[str, Any]]) -> str:
+    top = edges.get(f"h:{row-1}:{column}") if row else None
+    right = edges.get(f"v:{row}:{column}") if column < columns - 1 else None
+    bottom = edges.get(f"h:{row}:{column}") if row < rows - 1 else None
+    left = edges.get(f"v:{row}:{column-1}") if column else None
+    top_out = bool(top and int(top["direction"]) < 0)
+    right_out = bool(right and int(right["direction"]) > 0)
+    bottom_out = bool(bottom and int(bottom["direction"]) > 0)
+    left_out = bool(left and int(left["direction"]) < 0)
+    return " ".join((
+        "M10 10",
+        _horizontal_edge(10, top, top_out, False),
+        _vertical_edge(110, right, right_out, False),
+        _horizontal_edge(110, bottom, bottom_out, True),
+        _vertical_edge(10, left, left_out, True),
+        "Z",
+    ))
+
+
+def build_puzzle(
+    image_value: Any,
+    rows: int,
+    columns: int,
+    title: str,
+    alt: str,
+    seed: str,
+    edge_style: str = "rectangular",
+    show_reference: bool = True,
+    edge_complexity: str = "varied",
+    reference_opacity: int = 35,
+) -> GeneratedPuzzle:
     image, media_type, width, height = validated_image(image_value)
+    edge_style = "traditional" if edge_style == "traditional" else "rectangular"
+    edge_complexity = edge_complexity if edge_complexity in EDGE_PRESETS else "varied"
+    edges = generated_edges(rows, columns, seed, edge_complexity) if edge_style == "traditional" else {}
     pieces = []
     placements = {}
     for row in range(rows):
         for column in range(columns):
             piece_id = f"p{row * columns + column + 1}"
             slot_id = f"s{row + 1}-{column + 1}"
-            pieces.append({"id": piece_id, "slot": slot_id, "row": row, "column": column})
+            piece = {"id": piece_id, "slot": slot_id, "row": row, "column": column}
+            if edges:
+                piece["path"] = piece_path(row, column, rows, columns, edges)
+            pieces.append(piece)
             placements[piece_id] = slot_id
     tray_order = [piece["id"] for piece in pieces]
     random.Random(seed).shuffle(tray_order)
     public = {
         "kind": "jigsaw", "image": image, "image_type": media_type, "image_width": width, "image_height": height,
         "image_alt": alt, "rows": rows, "columns": columns, "pieces": pieces, "tray_order": tray_order,
+        "edge_style": edge_style, "edge_complexity": edge_complexity, "edge_geometry": edges,
+        "show_reference": bool(show_reference), "reference_opacity": bounded_number(reference_opacity, 35, 10, 100),
     }
     solution = {"kind": "jigsaw", "rows": rows, "columns": columns, "placements": placements}
     return GeneratedPuzzle(
@@ -147,7 +278,10 @@ def build_puzzle(image_value: Any, rows: int, columns: int, title: str, alt: str
         print_payload=public,
         solution_payload=solution,
         hints=["Start with pieces that contain a distinctive edge or color.", "Tap a piece and then its board position, or drag it into place."],
-        metadata={"generator": "jigsaw.v1", "seed": seed, "piece_count": rows * columns, "image_type": media_type},
+        metadata={
+            "generator": "jigsaw.v1", "seed": seed, "piece_count": rows * columns, "image_type": media_type,
+            "edge_style": edge_style, "edge_complexity": edge_complexity, "show_reference": bool(show_reference),
+        },
     )
 
 
@@ -157,7 +291,15 @@ def generate(theme: str, difficulty: str, _source: Any, seed: str | None, option
     image = options.get("image_data") or starter_image()
     title = f"{theme.replace('_', ' ').replace('-', ' ').title()} Jigsaw" if theme else "Jigsaw"
     alt = str(options.get("image_alt") or theme.replace("_", " ") or "Jigsaw puzzle image").strip()[:240]
-    return build_puzzle(image, rows, columns, title, alt, seed or f"jigsaw:{grid}:{theme or 'starter'}")
+    edge_style = str(options.get("edge_style") or "rectangular").strip().lower()
+    edge_complexity = str(options.get("edge_complexity") or "varied").strip().lower()
+    show_reference = option_enabled(options.get("show_reference"), True) and not option_enabled(options.get("mystery_mode"), False)
+    reference_opacity = bounded_number(options.get("reference_opacity"), 35, 10, 100)
+    return build_puzzle(
+        image, rows, columns, title, alt, seed or f"jigsaw:{grid}:{theme or 'starter'}",
+        edge_style=edge_style, show_reference=show_reference, edge_complexity=edge_complexity,
+        reference_opacity=reference_opacity,
+    )
 
 
 def manual(options: dict[str, Any]) -> GeneratedPuzzle:
@@ -259,6 +401,21 @@ fields = (
     GenerationField("piece_grid", "Piece grid", "select", default="4x4", required=True, options=tuple(
         {"value": value, "label": f"{value} ({rows * columns} pieces)"} for value, (rows, columns) in GRID_OPTIONS.items()
     )),
+    GenerationField("edge_style", "Piece edges", "select", default="rectangular", required=True, options=(
+        {"value": "rectangular", "label": "Rectangular"},
+        {"value": "traditional", "label": "Traditional interlocking"},
+    ), help_text="Traditional edges add complementary tabs and blanks to adjoining pieces."),
+    GenerationField("edge_complexity", "Traditional edge variation", "select", default="varied", options=(
+        {"value": "simple", "label": "Simple"},
+        {"value": "varied", "label": "Varied"},
+        {"value": "bold", "label": "Bold"},
+    ), help_text="Controls the variation in tab position, width, depth, and curvature.", enabled_when=(("edge_style", "traditional"),)),
+    GenerationField("show_reference", "Reference image", "select", default="shown", required=True, options=(
+        {"value": "shown", "label": "Show while solving"},
+        {"value": "hidden", "label": "Hide while solving"},
+    )),
+    GenerationField("reference_opacity", "Reference opacity (%)", "number", default=35, minimum=10, maximum=100,
+                    help_text="Players can adjust this while solving.", enabled_when=(("show_reference", "shown"),)),
 )
 
 
@@ -268,7 +425,7 @@ register_puzzle_type(PuzzleType(
     progress_normalizer=normalize_progress, progress_merger=merge_progress, progress_counter=count_progress,
     generation_fields=fields, manual_editor_fields=fields, manual_builder=manual,
     manual_editor_script="/plugins/jigsaw/static/jigsaw-editor.js?v=1",
-    play_script="/plugins/jigsaw/static/jigsaw.js?v=1",
+    play_script="/plugins/jigsaw/static/jigsaw.js?v=10",
     preview_builder=preview, collaboration=collaboration, collaboration_value_limit=16,
     supports_solution_reveal=False,
     print_layout=PrintLayout(
