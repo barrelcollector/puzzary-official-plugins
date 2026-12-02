@@ -68,11 +68,16 @@ landscape_definition = {
     ],
 }
 landscape = plugin.manual_builder({"definition": json.dumps(landscape_definition), "_theme": "landscape"})
+progressive_art = line_fixture.copy()
+ImageDraw.Draw(progressive_art).line((8, 0, 8, 15), fill="black", width=1)
+progressive_buffer = BytesIO()
+progressive_art.save(progressive_buffer, format="PNG")
 progressive_definition = {
     **definition,
+    "line_art": f"data:image/png;base64,{base64.b64encode(progressive_buffer.getvalue()).decode()}",
     "regions": [
         {"id": "back", "runs": [[y, 0, 3] for y in range(16)], "label": [2, 8], "background": True},
-        {"id": "a", "runs": [[y, 4, 7] for y in range(16)], "label": [6, 8], "target": "#FF0000"},
+        {"id": "a", "runs": [[y, 4, 6] for y in range(16)], "label": [5, 8], "target": "#FF0000"},
         {"id": "b", "runs": [[y, 8, 11] for y in range(16)], "label": [10, 8], "target": "#0000FF"},
         {"id": "c", "runs": [[y, 12, 15] for y in range(16)], "label": [14, 8], "target": "#FF0000"},
     ],
@@ -167,13 +172,20 @@ try:
         stage_box = page.locator(".color-stage").bounding_box()
         assert abs(wrap_box["height"] - stage_box["height"]) < 2, (wrap_box, stage_box)
         assert abs(wrap_box["width"] / wrap_box["height"] - 2) < .05, wrap_box
+        page.set_viewport_size({"width": 844, "height": 390})
+        wrap_box = page.locator(".color-stage-wrap").bounding_box()
+        stage_box = page.locator(".color-stage").bounding_box()
+        assert abs(wrap_box["height"] - stage_box["height"]) < 2, (wrap_box, stage_box)
+        assert abs(wrap_box["width"] / wrap_box["height"] - 2) < .05, wrap_box
+        page.set_viewport_size({"width": 390, "height": 844})
 
         assert page.goto(base + "/puzzles/color-progressive").ok
         assert page.locator('[data-region-button]:not([hidden])').count() == 1
         assert "1 of 3 regions revealed" in page.locator(".color-status").inner_text()
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(1,8,1,1).data).slice(0,3)") == [0, 255, 0]
         outline_pixels = page.locator("canvas:not([data-line-canvas])").evaluate("node => [7,8].map(x => Array.from(node.getContext('2d').getImageData(x,8,1,1).data).slice(0,3))")
-        assert outline_pixels == [[255, 255, 255], [255, 255, 255]], outline_pixels
+        # Close the unowned white sliver at x=7 while the next region stays hidden.
+        assert outline_pixels == [[0, 0, 0], [255, 255, 255]], outline_pixels
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(10,8,1,1).data).slice(0,3)") == [255, 255, 255]
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(6,8,1,1).data).slice(0,3)") == [0, 0, 0]
         page.locator("[data-background-color]").fill("#abcdef"); page.locator("[data-background-apply-color]").click()
