@@ -198,10 +198,11 @@ assert "color-print-sheet" in legacy_print and "color-print-art" in legacy_print
 color_script = (PACKAGE / "static" / "color.js").read_text(encoding="utf-8")
 assert "pointerSurface(){return{element:canvas" in color_script
 assert "data-pan" in color_script and "PointerEvent" not in color_script
-assert 'context.globalCompositeOperation="multiply"' in color_script
+assert "prepareLineImage" in color_script and "pixels.data[index+3]=0" in color_script
 assert "lineElement.hidden=true;lineCanvas.hidden=true" in color_script
 assert "outlinePadding" in color_script and "maskRegions(context,shown,outlinePadding)" in color_script
-assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.9"
+assert "renderRevealedOutlines(revealed)" in color_script and 'strokeStyle="rgba(24,32,28,.9)"' in color_script
+assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.10"
 for relative in (
     "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
     "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",
