@@ -39,7 +39,7 @@ from app.puzzles import get_puzzle_type
 png_buffer = BytesIO()
 line_fixture = Image.new("RGB", (16, 16), "white")
 line_draw = ImageDraw.Draw(line_fixture)
-for x in (4, 8, 10, 12):
+for x in (6, 10):
     line_draw.line((x, 0, x, 15), fill="black", width=1)
 line_fixture.save(png_buffer, format="PNG")
 png = png_buffer.getvalue()
@@ -137,6 +137,7 @@ try:
         page.wait_for_timeout(400); page.reload()
         assert page.locator(".color-status").inner_text().startswith("1 of 2")
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => node.getContext('2d').getImageData(2,2,1,1).data[0]") == 255
+        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(6,8,1,1).data).slice(0,3)") == [0, 0, 0]
         assert page.locator(".color-stage img").is_hidden()
         assert page.locator("canvas[data-line-canvas]").is_hidden()
         page.locator(".color-play details summary").click(); page.locator('[data-color="#0000FF"]').click(); page.locator('[data-region-button="right"]').click(); page.locator("[data-check]").click()
@@ -153,8 +154,10 @@ try:
         assert page.goto(base + "/puzzles/color-progressive").ok
         assert page.locator('[data-region-button]:not([hidden])').count() == 1
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(1,8,1,1).data).slice(0,3)") == [0, 255, 0]
-        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(8,8,1,1).data).slice(0,3)") == [0, 0, 0]
+        outline_pixels = page.locator("canvas:not([data-line-canvas])").evaluate("node => [7,8].map(x => Array.from(node.getContext('2d').getImageData(x,8,1,1).data).slice(0,3))")
+        assert min(sum(pixel) for pixel in outline_pixels) < 650, outline_pixels
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(10,8,1,1).data).slice(0,3)") == [255, 255, 255]
+        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(6,8,1,1).data).slice(0,3)") == [0, 0, 0]
         page.locator("[data-background-color]").fill("#abcdef"); page.locator("[data-background-apply-color]").click()
         page.wait_for_timeout(400); page.reload()
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(1,8,1,1).data).slice(0,3)") == [171, 205, 239]

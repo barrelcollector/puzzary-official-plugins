@@ -23,8 +23,9 @@
   let selectedColor = palette[0]?.color || "#4F8EF7", undo = [], redo = [], saveTimer = null;
   let saving = false, dirty = false, completed = false, groupSnapshot = null, feedback = "";
   let backgroundImage = null, backgroundImageSource = "";
-  const group = window.PuzzaryGroup || null, lineImage = new Image();
-  lineImage.onload = render; lineImage.src = root.dataset.lineArt;
+  const group = window.PuzzaryGroup || null, lineImage = new Image(), preparedLines = document.createElement("canvas"), preparedContext = preparedLines.getContext("2d",{willReadFrequently:true});
+  function prepareLineImage(){preparedLines.width=width;preparedLines.height=height;preparedContext.clearRect(0,0,width,height);preparedContext.drawImage(lineImage,0,0,width,height);const pixels=preparedContext.getImageData(0,0,width,height);for(let index=0;index<pixels.data.length;index+=4){if(pixels.data[index]>=250&&pixels.data[index+1]>=250&&pixels.data[index+2]>=250)pixels.data[index+3]=0;}preparedContext.putImageData(pixels,0,0);}
+  lineImage.onload = ()=>{prepareLineImage();render();}; lineImage.src = root.dataset.lineArt;
 
   function fillRuns(target, region, color) {
     target.fillStyle = color;
@@ -67,9 +68,10 @@
     if(state.kind==="color"&&/^#[0-9A-F]{6}$/i.test(state.value||""))backgroundRegions.forEach(region=>fillRuns(context,region,state.value));
     else if(state.kind==="image"&&state.value){loadBackground(state.value);if(backgroundImage?.complete&&backgroundImage.naturalWidth){context.save();maskRegions(context,backgroundRegions);const box=imageBox(backgroundImage,state.fit||"cover",state.position||"center");context.drawImage(backgroundImage,box.x,box.y,box.width,box.height);context.restore();}}
   }
-  function renderLines(visible){lineContext.clearRect(0,0,width,height);lineElement.hidden=true;lineCanvas.hidden=true;if(!lineImage.complete||!lineImage.naturalWidth)return;context.save();if(progressive.enabled){const shown=regions.filter(region=>region.background||visible.has(region.id)),outlinePadding=Math.max(1,Math.min(4,Math.ceil(Math.min(width,height)/300)));maskRegions(context,shown,outlinePadding);}context.globalCompositeOperation="multiply";context.drawImage(lineImage,0,0,width,height);context.restore();}
+  function renderLines(visible){lineContext.clearRect(0,0,width,height);lineElement.hidden=true;lineCanvas.hidden=true;if(!lineImage.complete||!lineImage.naturalWidth||!preparedLines.width)return;context.save();if(progressive.enabled){const shown=regions.filter(region=>region.background||visible.has(region.id)),outlinePadding=Math.max(1,Math.min(4,Math.ceil(Math.min(width,height)/300)));maskRegions(context,shown,outlinePadding);}context.drawImage(preparedLines,0,0);context.restore();}
+  function renderRevealedOutlines(visible){if(!progressive.enabled)return;context.save();context.beginPath();requiredRegions.forEach((region,index)=>{if(!visible.has(region.id))return;const marker=index+1;region.runs.forEach(([y,start,end])=>{if(start===0||regionAt[y*width+start-1]!==marker){context.moveTo(start,y);context.lineTo(start,y+1);}if(end===width-1||regionAt[y*width+end+1]!==marker){context.moveTo(end+1,y);context.lineTo(end+1,y+1);}for(let x=start;x<=end;x+=1){if(y===0||regionAt[(y-1)*width+x]!==marker){context.moveTo(x,y);context.lineTo(x+1,y);}if(y===height-1||regionAt[(y+1)*width+x]!==marker){context.moveTo(x,y+1);context.lineTo(x+1,y+1);}}});});context.strokeStyle="rgba(24,32,28,.9)";context.lineWidth=Math.max(1,Math.min(2,Math.min(width,height)/300));context.lineJoin="round";context.stroke();context.restore();}
   function render(){
-    revealed=deriveRevealed(revealed);context.clearRect(0,0,width,height);renderBackground();requiredRegions.forEach(region=>{if(revealed.has(region.id)&&answers[region.id])fillRuns(context,region,answers[region.id]);});renderLines(revealed);
+    revealed=deriveRevealed(revealed);context.clearRect(0,0,width,height);renderBackground();requiredRegions.forEach(region=>{if(revealed.has(region.id)&&answers[region.id])fillRuns(context,region,answers[region.id]);});renderLines(revealed);renderRevealedOutlines(revealed);
     root.querySelectorAll("[data-region-button]").forEach(button=>{const available=revealed.has(button.dataset.regionButton);button.hidden=progressive.enabled&&!available;button.disabled=!available;});
     root.querySelector("[data-undo]").disabled=undo.length===0||!historyCurrent(undo.at(-1),"undo");root.querySelector("[data-redo]").disabled=redo.length===0||!historyCurrent(redo.at(-1),"redo");
     const filled=requiredRegions.filter(region=>answers[region.id]).length,revealText=progressive.enabled?` ${revealed.size} of ${requiredRegions.length} regions revealed.`:"";
