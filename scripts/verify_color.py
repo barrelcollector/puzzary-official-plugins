@@ -157,6 +157,23 @@ sequential_solution = module.manual({"definition": json.dumps(sequential)}).solu
 sequential_state = module.collaboration({}, {"kind": "patch", "changes": {"a": "#FF0000"}}, sequential_solution)
 assert sequential_state["revealed"] == ["a", "b"]
 
+# Authored line pixels create small gaps between detected fill regions.  Those
+# regions remain progressive neighbors instead of each becoming a start zone.
+gapped = json.loads(json.dumps(advanced))
+gapped["regions"] = [
+    {"id": "a", "runs": [[y, 0, 3] for y in range(16)], "label": [2, 8], "target": "#FF0000"},
+    {"id": "b", "runs": [[y, 6, 9] for y in range(16)], "label": [8, 8], "target": "#0000FF"},
+    {"id": "c", "runs": [[y, 12, 15] for y in range(16)], "label": [14, 8], "target": "#FF0000"},
+]
+gapped["background"] = {"customizable": False, "default": {"kind": "none", "value": ""}}
+gapped["progressive"] = {
+    "enabled": True, "rule": "adjacent", "starting_region_ids": ["a", "b", "c"],
+    "adjacency": {"a": [], "b": [], "c": []},
+}
+gapped_solution = module.manual({"definition": json.dumps(gapped)}).solution_payload
+assert gapped_solution["progressive"]["starting_region_ids"] == ["a"]
+assert gapped_solution["progressive"]["adjacency"] == {"a": ["b"], "b": ["a", "c"], "c": ["b"]}
+
 svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><script>alert(1)</script><rect width="100" height="80" onclick="bad()" fill="white"/></svg>'
 cleaned, width, height = module.sanitize_svg(svg)
 assert (width, height) == (100, 80) and b"script" not in cleaned and b"onclick" not in cleaned and b"viewBox" in cleaned
@@ -203,7 +220,7 @@ assert "prepareLineImage" in color_script and "pixels.data[index+3]=0" in color_
 assert "lineElement.hidden=true;lineCanvas.hidden=true" in color_script
 assert "outlinePadding" in color_script and "maskRegions(context,shown,outlinePadding)" in color_script
 assert "renderRevealedOutlines" not in color_script and "deriveRevealed(existing" not in color_script
-assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.11"
+assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.12"
 for relative in (
     "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
     "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",
