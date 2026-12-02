@@ -727,7 +727,7 @@ register_puzzle_type(PuzzleType(
     generation_fields=(GenerationField("definition", "Color artwork and regions", "textarea", required=True, help_text="Choose an artwork file in the Color editor. Advanced users can inspect or edit the generated definition."),),
     manual_editor_fields=(GenerationField("definition", "Artwork and regions", "textarea", required=True, help_text="Use the artwork editor below, or edit the versioned JSON definition directly."),),
     manual_builder=manual, manual_editor_script="/plugins/color/static/color-editor.js?v=2",
-    play_script="/plugins/color/static/color.js?v=6", router=router, preview_builder=preview,
+    play_script="/plugins/color/static/color.js?v=7", router=router, preview_builder=preview,
     collaboration=collaboration, collaboration_setup=collaboration_setup, collaboration_value_limit=MAX_PLAYER_BACKGROUND_CHARS,
     private_metadata_keys=("manual_editor_options",), supports_solution_reveal=False,
     print_layout=PrintLayout(slug="color", sheet_class="print-layout-color", page_size="letter", include_open_link=False, instructions="Color the artwork.", max_width_px=900),
