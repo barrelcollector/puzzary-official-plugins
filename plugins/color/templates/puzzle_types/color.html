@@ -1,5 +1,5 @@
 <style>
-  .color-play{display:grid;gap:1rem}.color-toolbar,.color-palette,.color-history{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}.color-palette button{min-width:44px;min-height:44px;border:3px solid transparent;background:var(--swatch);color:var(--swatch-text,#111)}.color-palette button[aria-pressed=true]{border-color:var(--accent);outline:2px solid var(--ink)}.color-stage-wrap{overflow:auto;max-height:min(72vh,900px);border:1px solid var(--border);background:#ddd;touch-action:pan-x pan-y}.color-stage{position:relative;isolation:isolate;margin:auto;transform-origin:top left;width:min(100%,900px);aspect-ratio:var(--art-ratio)}.color-stage img,.color-stage canvas{position:absolute;inset:0;width:100%;height:100%}.color-stage img{z-index:2;pointer-events:none;mix-blend-mode:multiply}.color-stage canvas{z-index:1;cursor:pointer;background:#fff}.color-region-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:.4rem;max-height:12rem;overflow:auto}.color-region-list button{text-align:left}.color-legend{display:flex;flex-wrap:wrap;gap:.5rem}.color-legend span{display:inline-flex;align-items:center;gap:.35rem}.color-legend i{width:1.25rem;height:1.25rem;border:1px solid #000;background:var(--swatch)}@media(max-width:600px){.color-toolbar label{width:100%}.color-stage-wrap{max-height:65vh}}
+  .color-play{display:grid;gap:1rem;width:100%}.color-toolbar,.color-palette,.color-history,.color-view-controls,.color-background-controls{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}.color-palette button{min-width:44px;min-height:44px;border:3px solid transparent;background:var(--swatch);color:var(--swatch-text,#111)}.color-palette button[aria-pressed=true]{border-color:var(--accent);outline:2px solid var(--ink)}.color-stage-wrap{overflow:auto;height:clamp(380px,76vh,920px);border:1px solid var(--border);background:#ddd;touch-action:none;overscroll-behavior:contain;cursor:default}.color-stage-wrap.is-panning,.color-stage-wrap[data-pan=true]{cursor:grab}.color-stage-wrap.is-panning{cursor:grabbing}.color-stage{position:relative;isolation:isolate;margin:auto;transform-origin:top left;width:100%;aspect-ratio:var(--art-ratio)}.color-stage img,.color-stage canvas{position:absolute;inset:0;width:100%;height:100%}.color-stage img{z-index:3;pointer-events:none;mix-blend-mode:multiply}.color-stage canvas{z-index:1;cursor:inherit}.color-stage canvas.color-line-canvas{z-index:2;pointer-events:none}.color-region-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:.4rem;max-height:12rem;overflow:auto}.color-region-list button{text-align:left}.color-region-list button[hidden]{display:none}.color-legend{display:flex;flex-wrap:wrap;gap:.5rem}.color-legend span{display:inline-flex;align-items:center;gap:.35rem}.color-legend i{width:1.25rem;height:1.25rem;border:1px solid #000;background:var(--swatch)}.color-background-controls{padding:.65rem;border:1px solid var(--border);border-radius:.5rem}.color-play:fullscreen{overflow:auto;padding:1rem;background:var(--page-bg,#101914)}.color-play:fullscreen .color-stage-wrap{height:calc(100vh - 14rem)}@media(max-width:600px){.color-toolbar label{width:100%}.color-stage-wrap{height:62vh;min-height:320px}.color-view-controls label{width:100%}}
 </style>
 <div class="color-play"
   data-progress-url="/api/puzzles/{{ puzzle.id }}/progress"
@@ -9,6 +9,11 @@
   data-regions='{{ play_payload.regions | tojson }}'
   data-palette='{{ play_payload.palette | tojson }}'
   data-answers='{{ progress_answers | tojson }}'
+  data-background='{{ play_payload.background | default({}) | tojson }}'
+  data-progress-background='{{ progress_payload.background | default({}) | tojson }}'
+  data-progressive='{{ play_payload.progressive | default({"enabled": false}) | tojson }}'
+  data-revealed='{{ progress_payload.revealed | default([]) | tojson }}'
+  data-line-art="{{ play_payload.line_art }}"
   data-allow-custom="{{ 'true' if play_payload.allow_custom else 'false' }}"
   data-incorrect-feedback="{{ 'true' if play_payload.incorrect_feedback else 'false' }}">
   <div class="color-palette" role="group" aria-label="Color palette">
@@ -16,17 +21,29 @@
     {% if play_payload.allow_custom %}<label>Custom color <input type="color" data-custom-color value="#4F8EF7"></label>{% endif %}
   </div>
   {% if play_payload.mode == 'numbers' %}<div class="color-legend" aria-label="Numbered color legend">{% for item in play_payload.palette %}<span><i style="--swatch:{{ item.color }}"></i><strong>{{ loop.index }}</strong> {{ item.label }}</span>{% endfor %}</div>{% endif %}
+  {% if play_payload.background_region_ids and play_payload.background.customizable %}
+  <div class="color-background-controls" aria-label="Artwork background">
+    <strong>Background</strong>
+    <label>Color <input type="color" data-background-color value="#FFFFFF"></label>
+    <button type="button" class="ghost-button" data-background-apply-color>Use color</button>
+    <label>Image <input type="file" accept="image/png,image/jpeg,image/webp" data-background-image></label>
+    <label>Fit <select data-background-fit><option value="cover">Cover</option><option value="contain">Contain</option><option value="stretch">Stretch</option></select></label>
+    <label>Position <select data-background-position><option value="center">Center</option><option value="top">Top</option><option value="bottom">Bottom</option><option value="left">Left</option><option value="right">Right</option></select></label>
+    <button type="button" class="ghost-button" data-background-reset>Restore default</button>
+  </div>
+  {% endif %}
   <div class="color-toolbar">
-    <label>Zoom <input type="range" min="100" max="300" step="25" value="100" data-zoom></label>
+    <div class="color-view-controls" aria-label="Artwork view controls"><button type="button" class="ghost-button" data-zoom-out aria-label="Zoom out">−</button><label>Zoom <input type="range" min="50" max="500" step="10" value="100" data-zoom></label><button type="button" class="ghost-button" data-zoom-in aria-label="Zoom in">+</button><button type="button" class="ghost-button" data-fit>Fit</button><button type="button" class="ghost-button" data-view-reset>Reset view</button><button type="button" class="ghost-button" data-pan aria-pressed="false">Pan</button><button type="button" class="ghost-button" data-expand>Expand</button></div>
     <div class="color-history"><button type="button" class="ghost-button" data-undo disabled>Undo</button><button type="button" class="ghost-button" data-redo disabled>Redo</button><button type="button" class="ghost-button" data-reset>Reset</button></div>
     {% if play_payload.mode == 'free' %}<button type="button" data-complete>Mark Complete</button>{% else %}<button type="button" data-check>Check Colors</button>{% endif %}
   </div>
-  <div class="color-stage-wrap">
+  <div class="color-stage-wrap" tabindex="0" aria-label="Coloring artwork viewport">
     <div class="color-stage" style="--art-ratio:{{ play_payload.width }}/{{ play_payload.height }}">
       <canvas width="{{ play_payload.width }}" height="{{ play_payload.height }}" aria-label="Coloring canvas. Choose a region below for keyboard coloring."></canvas>
+      <canvas class="color-line-canvas" data-line-canvas width="{{ play_payload.width }}" height="{{ play_payload.height }}" aria-hidden="true"></canvas>
       <img src="{{ play_payload.line_art }}" alt="Coloring page line art" draggable="false">
     </div>
   </div>
-  <details><summary>Keyboard region list</summary><div class="color-region-list">{% for region in play_payload.regions %}<button type="button" data-key="{{ region.id }}" data-region-button="{{ region.id }}">Region {{ loop.index }}{% if play_payload.mode == 'numbers' %} (number {{ region.number }}){% endif %}</button>{% endfor %}</div></details>
+  <details><summary>Keyboard region list</summary><div class="color-region-list">{% for region in play_payload.regions %}{% if not region.background %}<button type="button" data-key="{{ region.id }}" data-region-button="{{ region.id }}">Region {{ loop.index }}{% if play_payload.mode == 'numbers' %} (number {{ region.number }}){% endif %}</button>{% endif %}{% endfor %}</div></details>
   <p class="muted color-status" role="status" aria-live="polite"></p>
 </div>

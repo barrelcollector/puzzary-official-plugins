@@ -93,15 +93,20 @@
     if (!initial) progressReady = true;
     return newlyCompleted.map(id => unitById(id)?.label).filter(Boolean);
   }
-  async function save() {
+  async function save(strict = false) {
     if (window.PuzzaryGroup) { window.PuzzaryGroup.save(); return; }
     if (progressiveEnabled && navigator.onLine) { await remote?.action('patch'); return; }
-    fetch(progressUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({answers:answers()})}).catch(() => { status.textContent='Progress could not be saved.'; });
+    return fetch(progressUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({answers:answers()})}).catch(error => { status.textContent='Progress could not be saved.'; if (strict) throw error; });
   }
   function queueSave() {
     if (window.PuzzaryGroup) return window.PuzzaryGroup.save();
     clearTimeout(saveTimer); saveTimer=setTimeout(save,progressiveEnabled ? 180 : 250);
   }
+  window.PuzzaryPrintState = {flush:async () => {
+    clearTimeout(saveTimer); saveTimer = null;
+    if (window.PuzzaryGroup) return window.PuzzaryGroup.flush();
+    return save(true);
+  }};
   function apply(state, snapshot) {
     inputs.forEach(input => {
       if (!input.disabled) input.value = state.answers?.[input.dataset.key] || '';

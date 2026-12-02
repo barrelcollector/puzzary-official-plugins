@@ -104,18 +104,24 @@
     saveProgress();
   }
 
-  function saveProgress() {
+  function saveProgress(strict = false) {
     if (window.PuzzaryGroup) { window.PuzzaryGroup.save(); return; }
-    if (window.PuzzarySolo && !offline) { window.PuzzarySolo.action('patch'); return; }
+    if (window.PuzzarySolo && !offline) { return window.PuzzarySolo.action('patch'); }
     if (!progressUrl) return;
-    window.fetch(progressUrl, {
+    return window.fetch(progressUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ found_words: Array.from(found).sort() }),
-    }).catch(() => {
+    }).catch((error) => {
       if (status) status.textContent = "Progress could not be saved.";
+      if (strict) throw error;
     });
   }
+
+  window.PuzzaryPrintState = {flush:async () => {
+    if (window.PuzzaryGroup) return window.PuzzaryGroup.flush();
+    return saveProgress(true);
+  }};
 
   function cellsForPlacement(placement) {
     if (!placement || !placement.start || !placement.direction || !placement.word) return [];

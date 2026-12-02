@@ -727,6 +727,7 @@ register_puzzle_type(
         play_script="/plugins/sudoku/static/sudoku.js?v=10",
         **({"supports_offline": True, "offline_progress_fields": ("answers",), "offline_validation": "local_rules", "offline_notes": "Completed grids can be checked against Sudoku rules offline; the server confirms completion after sync."} if "supports_offline" in PuzzleType.__dataclass_fields__ else {}),
         supports_print=True,
+        **({"supports_current_print": True} if "supports_current_print" in PuzzleType.__dataclass_fields__ else {}),
         supports_web_play=True,
         theme_mode="none",
         print_layout=PrintLayout(

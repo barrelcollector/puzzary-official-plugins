@@ -859,6 +859,7 @@ register_puzzle_type(
         description="A printable and interactive word-search grid.",
         play_script="/plugins/word_search/static/word-search.js?v=18",
         supports_print=True,
+        **({"supports_current_print": True} if "supports_current_print" in PuzzleType.__dataclass_fields__ else {}),
         supports_web_play=True,
         source_requirements=("word_bank",),
         print_layout=PrintLayout(

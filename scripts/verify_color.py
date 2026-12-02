@@ -64,7 +64,10 @@ starter = module.generate("starter", "easy", None, "seed", {})
 assert starter.play_payload["mode"] == "free" and len(starter.play_payload["regions"]) == 4
 
 progress = module.normalize_progress(SimpleNamespace(answers={"left": "#ff0000", "bad": "#123456"}), built.solution_payload)
-assert progress == {"answers": {"left": "#FF0000"}}
+assert progress == {
+    "answers": {"left": "#FF0000"}, "revealed": ["left", "right"],
+    "background": {"kind": "default"},
+}
 merged = module.merge_progress(SimpleNamespace(answers={"right": "#0000ff"}), built.solution_payload, progress)
 assert module.count_progress(merged, built.solution_payload) == (2, 2)
 erased = module.merge_progress(SimpleNamespace(answers={"left": ""}), built.solution_payload, merged)
@@ -79,7 +82,7 @@ assert module.count_progress({"answers": {"__complete": "1"}}, free_built.soluti
 # Group Solve accepts only normalized shared region fills, clears a stale Free
 # completion marker after an edit, and reserves destructive reset for hosts.
 shared = module.collaboration({}, {"kind": "patch", "changes": {"left": "#ff0000"}}, built.solution_payload)
-assert shared == {"answers": {"left": "#FF0000"}}
+assert shared["answers"] == {"left": "#FF0000"} and shared["revealed"] == ["left", "right"]
 shared = module.collaboration(shared, {"kind": "patch", "changes": {"right": "#0000ff"}}, built.solution_payload)
 assert module.count_progress(shared, built.solution_payload) == (2, 2)
 assert module.collaboration(shared, {"kind": "check", "changes": {}}, built.solution_payload) == shared
@@ -94,14 +97,63 @@ for changes in ({"missing": "#FF0000"}, {"left": "red"}, {"__complete": "1"}):
 free_shared = module.collaboration({}, {"kind": "patch", "changes": {"__complete": "1"}}, free_built.solution_payload)
 assert module.count_progress(free_shared, free_built.solution_payload) == (1, 1)
 free_shared = module.collaboration(free_shared, {"kind": "patch", "changes": {"left": "#abcdef"}}, free_built.solution_payload)
-assert free_shared == {"answers": {"left": "#ABCDEF"}}
+assert free_shared["answers"] == {"left": "#ABCDEF"}
 try:
     module.collaboration(shared, {"kind": "reset", "changes": {}, "_can_moderate": False}, built.solution_payload)
 except ValueError as error:
     assert "host or a moderator" in str(error)
 else:
     raise AssertionError("A participant reset shared Color progress")
-assert module.collaboration(shared, {"kind": "reset", "changes": {}, "_can_moderate": True}, built.solution_payload) == {"answers": {}}
+reset = module.collaboration(shared, {"kind": "reset", "changes": {}, "_can_moderate": True}, built.solution_payload)
+assert reset == {"answers": {}, "revealed": ["left", "right"], "background": {"kind": "default"}}
+
+# Background regions are excluded from completion, support safe shared player
+# customization, and remain available to the player and print mask.
+advanced = dict(definition)
+advanced["regions"] = [
+    {"id": "back", "runs": [[y, 0, 3] for y in range(16)], "label": [2, 8], "background": True},
+    {"id": "a", "runs": [[y, 4, 7] for y in range(16)], "label": [6, 8], "target": "#FF0000"},
+    {"id": "b", "runs": [[y, 8, 11] for y in range(16)], "label": [10, 8], "target": "#0000FF"},
+    {"id": "c", "runs": [[y, 12, 15] for y in range(16)], "label": [14, 8], "target": "#FF0000"},
+]
+advanced["background"] = {
+    "customizable": True,
+    "default": {"kind": "color", "value": "#FFFFFF", "fit": "cover", "position": "center"},
+}
+advanced["progressive"] = {
+    "enabled": True, "rule": "adjacent", "starting_region_ids": ["a"],
+    "candidate_region_ids": ["a", "c", "b"], "scale_starting_regions": True,
+}
+advanced_built = module.manual({"definition": json.dumps(advanced)})
+advanced_solution = advanced_built.solution_payload
+assert advanced_solution["region_ids"] == ["a", "b", "c"]
+assert advanced_solution["background_region_ids"] == ["back"]
+assert advanced_solution["progressive"]["adjacency"] == {"a": ["b"], "b": ["a", "c"], "c": ["b"]}
+initial = module.normalize_progress(SimpleNamespace(answers={}), advanced_solution)
+assert initial["revealed"] == ["a"] and module.count_progress(initial, advanced_solution) == (0, 3)
+try:
+    module.collaboration(initial, {"kind": "patch", "changes": {"c": "#FF0000"}}, advanced_solution)
+except ValueError as error:
+    assert "not been revealed" in str(error)
+else:
+    raise AssertionError("Progressive Color accepted a hidden-region fill")
+advanced_shared = module.collaboration(initial, {"kind": "patch", "changes": {"a": "#FF0000"}}, advanced_solution)
+assert advanced_shared["revealed"] == ["a", "b"]
+advanced_shared = module.collaboration(advanced_shared, {"kind": "patch", "changes": {"b": "#0000FF"}}, advanced_solution)
+assert advanced_shared["revealed"] == ["a", "b", "c"]
+background_value = json.dumps({"kind": "color", "value": "#abcdef", "fit": "contain", "position": "top"})
+advanced_shared = module.collaboration(advanced_shared, {"kind": "patch", "changes": {"__background": background_value}}, advanced_solution)
+assert json.loads(advanced_shared["answers"]["__background"])["value"] == "#ABCDEF"
+assert advanced_shared["background"]["value"] == "#ABCDEF"
+scaled = module.collaboration_setup({"answers": {}}, {}, advanced_solution)
+scaled = module.collaboration(scaled, {"kind": "check", "changes": {}, "_participants": [1, 2]}, advanced_solution)
+assert scaled["revealed"] == ["a", "c"]
+
+sequential = json.loads(json.dumps(advanced))
+sequential["progressive"].update({"rule": "sequential", "sequence": ["a", "b", "c"], "scale_starting_regions": False})
+sequential_solution = module.manual({"definition": json.dumps(sequential)}).solution_payload
+sequential_state = module.collaboration({}, {"kind": "patch", "changes": {"a": "#FF0000"}}, sequential_solution)
+assert sequential_state["revealed"] == ["a", "b"]
 
 svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><script>alert(1)</script><rect width="100" height="80" onclick="bad()" fill="white"/></svg>'
 cleaned, width, height = module.sanitize_svg(svg)
@@ -117,13 +169,17 @@ assert module.image_dimensions(pdf_image, pdf_media_type) == (32, 24)
 plugin = registered[-1]
 assert plugin.slug == "color" and plugin.supports_offline and plugin.offline_progress_fields == ("answers",)
 assert plugin.manual_builder is module.manual and plugin.router is module.router
-assert plugin.collaboration is module.collaboration and plugin.collaboration_value_limit == 7
+assert plugin.collaboration is module.collaboration and plugin.collaboration_setup is module.collaboration_setup
+assert plugin.collaboration_value_limit == module.MAX_PLAYER_BACKGROUND_CHARS
 assert plugin.generation_fields[0].required is True
 assert 'form[data-generation-form]' in (PACKAGE / "static" / "color-editor.js").read_text(encoding="utf-8")
+editor_script = (PACKAGE / "static" / "color-editor.js").read_text(encoding="utf-8")
+assert "encloseOuterEdge" in editor_script and "data-progressive-enabled" in editor_script and "hydrateDefinition" in editor_script
 assert "mix-blend-mode:multiply" in (PACKAGE / "templates" / "puzzle_types" / "color.html").read_text(encoding="utf-8")
 color_script = (PACKAGE / "static" / "color.js").read_text(encoding="utf-8")
-assert 'pointerSurface() { return {element: canvas' in color_script
-assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.5"
+assert "pointerSurface(){return{element:canvas" in color_script
+assert "data-pan" in color_script and "PointerEvent" not in color_script
+assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.6"
 for relative in (
     "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
     "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",

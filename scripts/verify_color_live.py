@@ -51,13 +51,25 @@ plugin = get_puzzle_type("color")
 numbered = plugin.manual_builder({"definition": json.dumps(definition), "_theme": "live"})
 free_definition = {**definition, "mode": "free", "regions": [{**region, "target": ""} for region in definition["regions"]]}
 free = plugin.manual_builder({"definition": json.dumps(free_definition), "_theme": "free"})
+progressive_definition = {
+    **definition,
+    "regions": [
+        {"id": "back", "runs": [[y, 0, 3] for y in range(16)], "label": [2, 8], "background": True},
+        {"id": "a", "runs": [[y, 4, 7] for y in range(16)], "label": [6, 8], "target": "#FF0000"},
+        {"id": "b", "runs": [[y, 8, 11] for y in range(16)], "label": [10, 8], "target": "#0000FF"},
+        {"id": "c", "runs": [[y, 12, 15] for y in range(16)], "label": [14, 8], "target": "#FF0000"},
+    ],
+    "background": {"customizable": True, "default": {"kind": "color", "value": "#00FF00"}},
+    "progressive": {"enabled": True, "rule": "adjacent", "starting_region_ids": ["a"]},
+}
+progressive = plugin.manual_builder({"definition": json.dumps(progressive_definition), "_theme": "progressive"})
 
 Base.metadata.drop_all(engine); Base.metadata.create_all(engine)
 with SessionLocal() as db:
     user = User(display_name="Color Player", is_admin=True, is_active=True, session_version=1, password_hash=hash_password("Account-test-123"))
     peer = User(display_name="Color Peer", is_admin=True, is_active=True, session_version=1, password_hash=hash_password("Account-test-456"))
     db.add_all([user, peer]); db.flush(); user_id = user.id; peer_id = peer.id
-    for puzzle_id, item in (("color-numbered", numbered), ("color-free", free)):
+    for puzzle_id, item in (("color-numbered", numbered), ("color-free", free), ("color-progressive", progressive)):
         db.add(Puzzle(id=puzzle_id, puzzle_type="color", title=item.title, theme="qa", difficulty="manual", prompt=item.prompt,
                       print_payload=item.print_payload, play_payload=item.play_payload, solution_payload=item.solution_payload,
                       puzzle_metadata=item.metadata, source="test", created_by_id=user_id))
@@ -94,12 +106,18 @@ try:
         editor_page.locator("[data-wizard-next]").click()
         assert editor_page.locator(".color-editor").is_visible()
         assert editor_page.locator("[data-art-file]").get_attribute("required") is not None
-        assert editor_page.locator(".color-editor-advanced").evaluate("node => !node.open")
+        assert editor_page.locator(".color-editor-advanced").first.evaluate("node => !node.open")
         assert editor_page.locator(".color-definition-advanced").evaluate("node => !node.open")
         svg_fixture = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect x="2" y="2" width="196" height="196" fill="white" stroke="black" stroke-width="5"/><path d="M100 2V198M2 100H198" stroke="black" stroke-width="5"/></svg>'
         editor_page.locator("[data-art-file]").set_input_files({"name": "editor.svg", "mimeType": "image/svg+xml", "buffer": svg_fixture})
-        editor_page.locator("[data-message]").filter(has_text="fillable regions detected").wait_for()
+        editor_page.locator("[data-message]").filter(has_text="regions detected").wait_for()
         assert "puzzary.color.v1" in editor_page.locator('[name="gen_definition"]').input_value()
+        enclosed = editor_page.locator('[name="gen_definition"]').evaluate("""field => new Promise((resolve, reject) => {
+            const definition=JSON.parse(field.value), image=new Image();
+            image.onload=()=>{const canvas=document.createElement('canvas');canvas.width=definition.width;canvas.height=definition.height;const context=canvas.getContext('2d');context.drawImage(image,0,0);const points=[[0,0],[definition.width-1,0],[0,definition.height-1],[definition.width-1,definition.height-1]];resolve(points.every(([x,y])=>context.getImageData(x,y,1,1).data[0]<20));};
+            image.onerror=reject;image.src=definition.line_art;
+        })""")
+        assert enclosed, "The generated Color line art did not retain its closed outer edge"
         editor_page.locator("[data-wizard-next]").click()
         editor_page.locator("[data-wizard-next]").click()
         assert "Color artwork and regions" not in editor_page.locator("[data-generation-summary]").inner_text()
@@ -112,7 +130,7 @@ try:
         page.locator('[data-color="#FF0000"]').click(); page.locator('[data-region-button="left"]').click()
         page.wait_for_timeout(400); page.reload()
         assert page.locator(".color-status").inner_text().startswith("1 of 2")
-        assert page.locator("canvas").evaluate("node => node.getContext('2d').getImageData(2,2,1,1).data[0]") == 255
+        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => node.getContext('2d').getImageData(2,2,1,1).data[0]") == 255
         assert page.locator(".color-stage img").evaluate("node => getComputedStyle(node).mixBlendMode") == "multiply"
         page.locator(".color-play details summary").click(); page.locator('[data-color="#0000FF"]').click(); page.locator('[data-region-button="right"]').click(); page.locator("[data-check]").click()
         assert "complete" in page.locator(".color-status").inner_text().lower()
@@ -124,6 +142,23 @@ try:
         page.locator('[data-region-button="left"]').click(); page.locator("[data-complete]").click(); page.wait_for_timeout(400); page.reload()
         assert "marked complete" in page.locator(".color-status").inner_text().lower()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        assert page.goto(base + "/puzzles/color-progressive").ok
+        assert page.locator('[data-region-button]:not([hidden])').count() == 1
+        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(1,8,1,1).data).slice(0,3)") == [0, 255, 0]
+        page.locator("[data-background-color]").fill("#abcdef"); page.locator("[data-background-apply-color]").click()
+        page.wait_for_timeout(400); page.reload()
+        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(1,8,1,1).data).slice(0,3)") == [171, 205, 239]
+        page.locator(".color-play details summary").click(); page.locator('[data-color="#FF0000"]').click(); page.locator('[data-region-button="a"]').click()
+        assert page.locator('[data-region-button]:not([hidden])').count() == 2
+        before_zoom = page.locator("[data-zoom]").input_value()
+        page.locator(".color-stage-wrap").dispatch_event("wheel", {"deltaY": -120, "clientX": 160, "clientY": 420})
+        assert page.locator("[data-zoom]").input_value() != before_zoom
+        page.locator("[data-pan]").click(); page.locator("canvas:not([data-line-canvas])").click(position={"x": 10, "y": 10})
+        page.wait_for_timeout(400); page.reload()
+        assert "1 of 3" in page.locator(".color-status").inner_text()
+        current_print = context.request.get(base + "/puzzles/color-progressive/print/render?mode=current")
+        assert current_print.ok and "#ABCDEF" in current_print.text() and 'data-color-region="a"' in current_print.text()
 
         def assert_pointer_alignment(puzzle_id: str) -> None:
             created = context.request.post(base + f"/api/puzzles/{puzzle_id}/groups", data={
@@ -162,7 +197,7 @@ try:
             peer_page.wait_for_timeout(350)
 
             def assert_near_expected() -> None:
-                expected = peer_page.locator(".color-stage canvas").evaluate("""(canvas, point) => {
+                expected = peer_page.locator(".color-stage canvas:not([data-line-canvas])").evaluate("""(canvas, point) => {
                     const box=canvas.getBoundingClientRect();
                     return {x:box.left+box.width*point.x,y:box.top+box.height*point.y};
                 }""", normalized)
