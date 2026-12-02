@@ -331,6 +331,47 @@ def region_adjacency(regions: list[dict], width: int, height: int) -> dict[str, 
             for region, values in zip(eligible, neighbors)}
 
 
+def adjacency_components(adjacency: dict[str, list[str]], eligible: list[str]) -> list[set[str]]:
+    unseen = set(eligible)
+    components = []
+    while unseen:
+        root = next(iter(unseen)); component = {root}; queue = [root]; unseen.remove(root)
+        while queue:
+            item = queue.pop()
+            for neighbor in adjacency.get(item, []):
+                if neighbor in unseen:
+                    unseen.remove(neighbor); component.add(neighbor); queue.append(neighbor)
+        components.append(component)
+    return components
+
+
+def connect_adjacency_components(adjacency: dict[str, list[str]], regions: list[dict]) -> dict[str, list[str]]:
+    eligible_regions = [region for region in regions if not region.get("background")]
+    eligible = [region["id"] for region in eligible_regions]
+    labels = {region["id"]: region["label"] for region in eligible_regions}
+    graph = {item: set(adjacency.get(item, [])) for item in eligible}
+    components = adjacency_components(adjacency, eligible)
+    while len(components) > 1:
+        best = None
+        for left_index, left in enumerate(components):
+            for right_index in range(left_index + 1, len(components)):
+                right = components[right_index]
+                for left_id in left:
+                    for right_id in right:
+                        distance = ((labels[left_id][0] - labels[right_id][0]) ** 2
+                                    + (labels[left_id][1] - labels[right_id][1]) ** 2)
+                        candidate = (distance, left_id, right_id, left_index, right_index)
+                        if best is None or candidate < best:
+                            best = candidate
+        _distance, left_id, right_id, left_index, right_index = best
+        graph[left_id].add(right_id); graph[right_id].add(left_id)
+        merged = components[left_index] | components[right_index]
+        components = [component for index, component in enumerate(components)
+                      if index not in {left_index, right_index}]
+        components.append(merged)
+    return {item: sorted(graph[item]) for item in eligible}
+
+
 def distributed_region_order(regions: list[dict], preferred: list[str]) -> list[str]:
     by_id = {region["id"]: region for region in regions if not region.get("background")}
     remaining = set(by_id)
@@ -362,25 +403,17 @@ def parse_progressive_definition(raw: Any, regions: list[dict], width: int, heig
     starting = list(dict.fromkeys(str(item) for item in raw.get("starting_region_ids", []) if str(item) in eligible_set))
     if not starting:
         starting = [eligible[0]]
-    adjacency = region_adjacency(regions, width, height)
     saved_adjacency = raw.get("adjacency")
-    if (enabled and rule == "adjacent" and len(starting) == len(eligible) > 1
-            and isinstance(saved_adjacency, dict)
-            and not any(saved_adjacency.get(item) for item in eligible)):
-        # Color 0.1.11 and earlier stored every isolated fill as a start when
-        # line pixels kept the old adjacency detector from seeing neighbors.
-        starting = [eligible[0]]
+    if enabled and rule == "adjacent" and len(starting) > 1 and isinstance(saved_adjacency, dict):
+        saved_components = adjacency_components(saved_adjacency, eligible)
+        if len(saved_components) == len(starting) and all(len(component.intersection(starting)) == 1 for component in saved_components):
+            # Color 0.1.12 and earlier added one automatic start for every
+            # disconnected component.  Once components are bridged below,
+            # retain only the intended first start.
+            starting = [starting[0]]
+    adjacency = region_adjacency(regions, width, height)
     if enabled and rule == "adjacent":
-        unseen = set(eligible)
-        while unseen:
-            root = next(iter(unseen)); component = {root}; queue = [root]; unseen.remove(root)
-            while queue:
-                item = queue.pop()
-                for neighbor in adjacency.get(item, []):
-                    if neighbor in unseen:
-                        unseen.remove(neighbor); component.add(neighbor); queue.append(neighbor)
-            if not component.intersection(starting):
-                starting.append(min(component))
+        adjacency = connect_adjacency_components(adjacency, regions)
     sequence = list(dict.fromkeys(str(item) for item in raw.get("sequence", []) if str(item) in eligible_set))
     sequence.extend(item for item in eligible if item not in sequence)
     candidates = list(dict.fromkeys(str(item) for item in raw.get("candidate_region_ids", []) if str(item) in eligible_set))
