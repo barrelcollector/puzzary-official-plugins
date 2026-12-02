@@ -114,6 +114,34 @@
       }
     });
     for (const alpha of restored) result[alpha] = source[alpha];
+    // Follow nearby original ink around corners where neither straight
+    // cross-section alone can cover a curved stroke. Limit the walk so it
+    // cannot travel along the whole connected drawing.
+    const cornerReach = Math.min(8, Math.floor(Math.min(width, height) / 75));
+    let frontier = [];
+    if (cornerReach > 0) {
+      for (let pixel = 0; pixel < regionAt.length; pixel += 1) {
+        const alpha = pixel * 4 + 3;
+        if (result[alpha]) frontier.push(pixel);
+      }
+    }
+    for (let distance = 0; distance < cornerReach && frontier.length; distance += 1) {
+      const next = [];
+      for (const pixel of frontier) {
+        const x = pixel % width, y = Math.floor(pixel / width);
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (let dx = -1; dx <= 1; dx += 1) {
+            if (x + dx < 0 || x + dx >= width || y + dy < 0 || y + dy >= height) continue;
+            const neighbor = pixel + dy * width + dx;
+            const alpha = neighbor * 4 + 3;
+            if (!source[alpha] || result[alpha]) continue;
+            result[alpha] = source[alpha];
+            next.push(neighbor);
+          }
+        }
+      }
+      frontier = next;
+    }
     preparedContext.putImageData(visibleOutline, 0, 0);
   }
   lineImage.onload = ()=>{prepareLineImage();render();}; lineImage.src = root.dataset.lineArt;
