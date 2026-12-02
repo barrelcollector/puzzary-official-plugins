@@ -132,6 +132,7 @@ assert advanced_solution["background_region_ids"] == ["back"]
 assert advanced_solution["progressive"]["adjacency"] == {"a": ["b"], "b": ["a", "c"], "c": ["b"]}
 initial = module.normalize_progress(SimpleNamespace(answers={}), advanced_solution)
 assert initial["revealed"] == ["a"] and module.count_progress(initial, advanced_solution) == (0, 3)
+assert module.revealed_regions({}, advanced_solution, existing=["a", "b", "c"]) == ["a"]
 try:
     module.collaboration(initial, {"kind": "patch", "changes": {"c": "#FF0000"}}, advanced_solution)
 except ValueError as error:
@@ -201,8 +202,8 @@ assert "data-pan" in color_script and "PointerEvent" not in color_script
 assert "prepareLineImage" in color_script and "pixels.data[index+3]=0" in color_script
 assert "lineElement.hidden=true;lineCanvas.hidden=true" in color_script
 assert "outlinePadding" in color_script and "maskRegions(context,shown,outlinePadding)" in color_script
-assert "renderRevealedOutlines(revealed)" in color_script and 'strokeStyle="rgba(24,32,28,.9)"' in color_script
-assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.10"
+assert "renderRevealedOutlines" not in color_script and "deriveRevealed(existing" not in color_script
+assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.11"
 for relative in (
     "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
     "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",

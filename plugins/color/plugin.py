@@ -514,8 +514,11 @@ def revealed_regions(answers: dict, solution: dict, participants: int = 1, exist
     eligible = list(solution.get("region_ids", []))
     if not progressive.get("enabled"):
         return eligible
-    revealed = set(item for item in (existing or []) if item in eligible)
-    revealed.update(scaled_starting_regions(progressive, participants))
+    # Reveal state is derived from the authored starts and valid fills.  Do not
+    # trust a persisted reveal list here: a puzzle that is changed from normal
+    # play to progressive play may still have the old "everything revealed"
+    # state saved against it.
+    revealed = set(scaled_starting_regions(progressive, participants))
     if progressive.get("rule") == "sequential":
         sequence = progressive.get("sequence", eligible)
         while True:
