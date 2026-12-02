@@ -16,6 +16,7 @@
   requiredRegions.forEach((region, index) => region.runs.forEach(([y, start, end]) => {
     for (let x = start; x <= end; x += 1) regionAt[y * width + x] = index + 1;
   }));
+  const outlinePadding = Math.max(1, Math.min(4, Math.ceil(Math.min(width, height) / 300)));
   let answers = {};
   try { answers = JSON.parse(root.dataset.answers || "{}"); } catch (_error) { answers = {}; }
   let revealed = new Set(JSON.parse(root.dataset.revealed || "[]"));
@@ -24,7 +25,54 @@
   let saving = false, dirty = false, completed = false, groupSnapshot = null, feedback = "";
   let backgroundImage = null, backgroundImageSource = "";
   const group = window.PuzzaryGroup || null, lineImage = new Image(), preparedLines = document.createElement("canvas"), preparedContext = preparedLines.getContext("2d",{willReadFrequently:true});
-  function prepareLineImage(){preparedLines.width=width;preparedLines.height=height;preparedContext.clearRect(0,0,width,height);preparedContext.drawImage(lineImage,0,0,width,height);const pixels=preparedContext.getImageData(0,0,width,height);for(let index=0;index<pixels.data.length;index+=4){if(pixels.data[index]>=250&&pixels.data[index+1]>=250&&pixels.data[index+2]>=250)pixels.data[index+3]=0;}preparedContext.putImageData(pixels,0,0);}
+  function prepareLineImage() {
+    preparedLines.width = width;
+    preparedLines.height = height;
+    preparedContext.drawImage(lineImage, 0, 0, width, height);
+    const pixels = preparedContext.getImageData(0, 0, width, height);
+    const data = pixels.data;
+    for (let offset = 0; offset < data.length; offset += 4) {
+      if (data[offset] >= 250 && data[offset + 1] >= 250 && data[offset + 2] >= 250) {
+        data[offset + 3] = 0;
+      }
+    }
+    if (progressive.enabled) closeOutlineSlivers(data);
+    preparedContext.putImageData(pixels, 0, 0);
+  }
+
+  function closeOutlineSlivers(data) {
+    const owned = new Uint8Array(width * height);
+    for (const region of regions) {
+      for (const [y, start, end] of region.runs) {
+        owned.fill(1, y * width + start, y * width + end + 1);
+      }
+    }
+    const isInk = (offset) => data[offset + 3] >= 200
+      && Math.max(data[offset], data[offset + 1], data[offset + 2]) <= 80;
+    const gaps = new Map();
+    function scanLine(start, stride, length) {
+      let previousInk = -1;
+      for (let position = 0; position < length; position += 1) {
+        const pixel = start + position * stride;
+        const offset = pixel * 4;
+        if (isInk(offset)) {
+          if (previousInk >= 0 && position - previousInk <= outlinePadding + 1) {
+            for (let gap = previousInk + 1; gap < position; gap += 1) {
+              gaps.set((start + gap * stride) * 4, offset);
+            }
+          }
+          previousInk = position;
+        } else if (owned[pixel] || data[offset + 3] !== 0) {
+          previousInk = -1;
+        }
+      }
+    }
+    // A narrow, unowned strip between dark strokes should read as one line.
+    // Scan the original pixels in both directions before closing any gaps.
+    for (let y = 0; y < height; y += 1) scanLine(y * width, 1, width);
+    for (let x = 0; x < width; x += 1) scanLine(x, width, height);
+    for (const [gap, ink] of gaps) data.copyWithin(gap, ink, ink + 4);
+  }
   lineImage.onload = ()=>{prepareLineImage();render();}; lineImage.src = root.dataset.lineArt;
 
   function fillRuns(target, region, color) {
@@ -68,7 +116,7 @@
     if(state.kind==="color"&&/^#[0-9A-F]{6}$/i.test(state.value||""))backgroundRegions.forEach(region=>fillRuns(context,region,state.value));
     else if(state.kind==="image"&&state.value){loadBackground(state.value);if(backgroundImage?.complete&&backgroundImage.naturalWidth){context.save();maskRegions(context,backgroundRegions);const box=imageBox(backgroundImage,state.fit||"cover",state.position||"center");context.drawImage(backgroundImage,box.x,box.y,box.width,box.height);context.restore();}}
   }
-  function renderLines(visible){lineContext.clearRect(0,0,width,height);lineElement.hidden=true;lineCanvas.hidden=true;if(!lineImage.complete||!lineImage.naturalWidth||!preparedLines.width)return;context.save();if(progressive.enabled){const shown=requiredRegions.filter(region=>visible.has(region.id)),outlinePadding=Math.max(1,Math.min(4,Math.ceil(Math.min(width,height)/300)));maskRegions(context,shown,outlinePadding);}context.drawImage(preparedLines,0,0);context.restore();}
+  function renderLines(visible){lineContext.clearRect(0,0,width,height);lineElement.hidden=true;lineCanvas.hidden=true;if(!lineImage.complete||!lineImage.naturalWidth||!preparedLines.width)return;context.save();if(progressive.enabled){const shown=requiredRegions.filter(region=>visible.has(region.id));maskRegions(context,shown,outlinePadding);}context.drawImage(preparedLines,0,0);context.restore();}
   function render(){
     revealed=deriveRevealed();context.clearRect(0,0,width,height);renderBackground();requiredRegions.forEach(region=>{if(revealed.has(region.id)&&answers[region.id])fillRuns(context,region,answers[region.id]);});renderLines(revealed);
     root.querySelectorAll("[data-region-button]").forEach(button=>{const available=revealed.has(button.dataset.regionButton);button.hidden=progressive.enabled&&!available;button.disabled=!available;});
