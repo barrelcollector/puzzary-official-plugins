@@ -176,7 +176,8 @@ assert plugin.generation_fields[0].required is True
 assert 'form[data-generation-form]' in (PACKAGE / "static" / "color-editor.js").read_text(encoding="utf-8")
 editor_script = (PACKAGE / "static" / "color-editor.js").read_text(encoding="utf-8")
 assert "encloseOuterEdge" in editor_script and "data-progressive-enabled" in editor_script and "hydrateDefinition" in editor_script
-assert "mix-blend-mode:multiply" in (PACKAGE / "templates" / "puzzle_types" / "color.html").read_text(encoding="utf-8")
+color_template = (PACKAGE / "templates" / "puzzle_types" / "color.html").read_text(encoding="utf-8")
+assert ".color-stage img,.color-stage canvas.color-line-canvas{display:none}" in color_template
 
 # Legacy Color puzzles created before configurable backgrounds and progressive
 # reveal must remain printable after those fields became part of new payloads.
@@ -197,7 +198,9 @@ assert "color-print-sheet" in legacy_print and "color-print-art" in legacy_print
 color_script = (PACKAGE / "static" / "color.js").read_text(encoding="utf-8")
 assert "pointerSurface(){return{element:canvas" in color_script
 assert "data-pan" in color_script and "PointerEvent" not in color_script
-assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.7"
+assert 'context.globalCompositeOperation="multiply"' in color_script
+assert "lineElement.hidden=true;lineCanvas.hidden=true" in color_script
+assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.8"
 for relative in (
     "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
     "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",
