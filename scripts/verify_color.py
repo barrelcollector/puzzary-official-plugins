@@ -10,6 +10,7 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from PIL import Image
 
 
@@ -176,10 +177,27 @@ assert 'form[data-generation-form]' in (PACKAGE / "static" / "color-editor.js").
 editor_script = (PACKAGE / "static" / "color-editor.js").read_text(encoding="utf-8")
 assert "encloseOuterEdge" in editor_script and "data-progressive-enabled" in editor_script and "hydrateDefinition" in editor_script
 assert "mix-blend-mode:multiply" in (PACKAGE / "templates" / "puzzle_types" / "color.html").read_text(encoding="utf-8")
+
+# Legacy Color puzzles created before configurable backgrounds and progressive
+# reveal must remain printable after those fields became part of new payloads.
+print_template = Environment(
+    loader=FileSystemLoader(PACKAGE / "templates"),
+    undefined=StrictUndefined,
+).get_template("puzzle_print/color.html")
+legacy_print_payload = dict(built.print_payload)
+legacy_print_payload.pop("background", None)
+legacy_print_payload.pop("progressive", None)
+legacy_print = print_template.render(
+    print_payload=legacy_print_payload,
+    print_progress={},
+    print_mode="blank",
+)
+assert "color-print-sheet" in legacy_print and "color-print-art" in legacy_print
+
 color_script = (PACKAGE / "static" / "color.js").read_text(encoding="utf-8")
 assert "pointerSurface(){return{element:canvas" in color_script
 assert "data-pan" in color_script and "PointerEvent" not in color_script
-assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.6"
+assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.7"
 for relative in (
     "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
     "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",
