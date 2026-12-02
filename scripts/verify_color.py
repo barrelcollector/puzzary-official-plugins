@@ -232,7 +232,7 @@ assert "prepareLineImage" in color_script and "pixels.data[index+3]=0" in color_
 assert "lineElement.hidden=true;lineCanvas.hidden=true" in color_script
 assert "outlinePadding" in color_script and "maskRegions(context,shown,outlinePadding)" in color_script
 assert "renderRevealedOutlines" not in color_script and "deriveRevealed(existing" not in color_script
-assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.13"
+assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.14"
 for relative in (
     "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
     "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",
