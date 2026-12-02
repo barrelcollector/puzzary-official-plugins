@@ -70,8 +70,8 @@ landscape_definition = {
 landscape = plugin.manual_builder({"definition": json.dumps(landscape_definition), "_theme": "landscape"})
 progressive_art = Image.new("RGB", (16, 16), "white")
 progressive_draw = ImageDraw.Draw(progressive_art)
-progressive_draw.line((6, 0, 6, 15), fill="black")
-progressive_draw.rectangle((8, 0, 9, 15), fill="black")
+progressive_draw.rectangle((6, 0, 9, 15), fill="black")
+progressive_draw.point((7, 1), fill="white")
 progressive_draw.line((12, 0, 12, 15), fill="black")
 progressive_draw.line((9, 4, 12, 4), fill="black")
 progressive_buffer = BytesIO()
@@ -135,7 +135,10 @@ try:
         assert editor_page.locator(".color-editor-advanced").first.evaluate("node => !node.open")
         assert editor_page.locator(".color-definition-advanced").evaluate("node => !node.open")
         svg_fixture = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect x="2" y="2" width="196" height="196" fill="white" stroke="black" stroke-width="5"/><path d="M100 2V198M2 100H198" stroke="black" stroke-width="5"/></svg>'
-        editor_page.locator("[data-art-file]").set_input_files({"name": "editor.svg", "mimeType": "image/svg+xml", "buffer": svg_fixture})
+        editor_fixture = os.environ.get("PUZZARY_COLOR_EDITOR_FIXTURE")
+        editor_page.locator("[data-art-file]").set_input_files(
+            editor_fixture or {"name": "editor.svg", "mimeType": "image/svg+xml", "buffer": svg_fixture}
+        )
         editor_page.locator("[data-message]").filter(has_text="regions detected").wait_for()
         assert "puzzary.color.v1" in editor_page.locator('[name="gen_definition"]').input_value()
         enclosed = editor_page.locator('[name="gen_definition"]').evaluate("""field => new Promise((resolve, reject) => {
@@ -192,6 +195,9 @@ try:
         )
         assert outline_pixels == [[0, 0, 0]] * 4, outline_pixels
         assert page.locator("canvas:not([data-line-canvas])").evaluate(
+            "node => node.getContext('2d').getImageData(7,1,1,1).data[0]"
+        ) == 255, "The reveal mask should preserve white pixels in the original artwork"
+        assert page.locator("canvas:not([data-line-canvas])").evaluate(
             "node => [11,12].map(x => node.getContext('2d').getImageData(x,4,1,1).data[0])"
         ) == [255, 255], "The connected stroke must stay hidden beyond the revealed boundary"
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(10,8,1,1).data).slice(0,3)") == [255, 255, 255]
@@ -202,6 +208,10 @@ try:
         page.locator(".color-play details summary").click(); page.locator('[data-color="#FF0000"]').click(); page.locator('[data-region-button="a"]').click()
         assert page.locator('[data-region-button]:not([hidden])').count() == 2
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(5,8,1,1).data).slice(0,3)") == [255, 0, 0]
+        painted_outline = page.locator("canvas:not([data-line-canvas])").evaluate(
+            "node => [6,7,8,9].map(x => Array.from(node.getContext('2d').getImageData(x,8,1,1).data).slice(0,3))"
+        )
+        assert painted_outline == outline_pixels
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(12,8,1,1).data).slice(0,3)") == [0, 0, 0]
         assert page.locator(".color-stage img").is_hidden()
         assert page.locator("canvas[data-line-canvas]").is_hidden()

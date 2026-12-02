@@ -232,7 +232,7 @@ assert "prepareLineImage" in color_script and "data[offset + 3] = 0" in color_sc
 assert "lineElement.hidden = true" in color_script and "lineCanvas.hidden = true" in color_script
 assert "scanStrokeRuns" in color_script and "revealOutline(visible)" in color_script
 assert "renderRevealedOutlines" not in color_script and "deriveRevealed(existing" not in color_script
-assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.16"
+assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.17"
 for relative in (
     "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
     "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",

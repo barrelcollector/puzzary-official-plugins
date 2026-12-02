@@ -16,7 +16,6 @@
   requiredRegions.forEach((region, index) => region.runs.forEach(([y, start, end]) => {
     for (let x = start; x <= end; x += 1) regionAt[y * width + x] = index + 1;
   }));
-  const maxOutlineGap = Math.max(1, Math.min(4, Math.ceil(Math.min(width, height) / 300)));
   let answers = {};
   try { answers = JSON.parse(root.dataset.answers || "{}"); } catch (_error) { answers = {}; }
   let revealed = new Set(JSON.parse(root.dataset.revealed || "[]"));
@@ -38,7 +37,6 @@
       }
     }
     if (progressive.enabled) {
-      closeOutlineSlivers(data);
       outlinePixels = pixels;
       visibleOutline = preparedContext.createImageData(width, height);
       visibleOutline.data.set(data);
@@ -52,40 +50,6 @@
       });
     }
     preparedContext.putImageData(pixels, 0, 0);
-  }
-
-  function closeOutlineSlivers(data) {
-    const owned = new Uint8Array(width * height);
-    for (const region of regions) {
-      for (const [y, start, end] of region.runs) {
-        owned.fill(1, y * width + start, y * width + end + 1);
-      }
-    }
-    const isInk = (offset) => data[offset + 3] >= 200
-      && Math.max(data[offset], data[offset + 1], data[offset + 2]) <= 80;
-    const gaps = new Map();
-    function scanLine(start, stride, length) {
-      let previousInk = -1;
-      for (let position = 0; position < length; position += 1) {
-        const pixel = start + position * stride;
-        const offset = pixel * 4;
-        if (isInk(offset)) {
-          if (previousInk >= 0 && position - previousInk <= maxOutlineGap + 1) {
-            for (let gap = previousInk + 1; gap < position; gap += 1) {
-              gaps.set((start + gap * stride) * 4, offset);
-            }
-          }
-          previousInk = position;
-        } else if (owned[pixel] || data[offset + 3] !== 0) {
-          previousInk = -1;
-        }
-      }
-    }
-    // A narrow, unowned strip between dark strokes should read as one line.
-    // Scan the original pixels in both directions before closing any gaps.
-    for (let y = 0; y < height; y += 1) scanLine(y * width, 1, width);
-    for (let x = 0; x < width; x += 1) scanLine(x, width, height);
-    for (const [gap, ink] of gaps) data.copyWithin(gap, ink, ink + 4);
   }
 
   function scanStrokeRuns(visit) {
@@ -127,6 +91,29 @@
       if (shown[before]) revealFrom(start, stride);
       if (shown[after]) revealFrom(start + (length - 1) * stride, -stride);
     });
+    // At bends and joins, the shortest cross-section can switch direction
+    // within one stroke. Restore short gaps bounded by already visible ink.
+    // Scan only continuous source ink so open paper stays open.
+    const restored = [];
+    scanStrokeRuns((start, stride, length) => {
+      let lastVisible = -1;
+      let gapWidth = Infinity;
+      for (let i = 0; i < length; i += 1) {
+        const pixel = start + i * stride;
+        if (result[pixel * 4 + 3]) {
+          if (lastVisible >= 0 && i - lastVisible - 1 <= gapWidth) {
+            for (let gap = lastVisible + 1; gap < i; gap += 1) {
+              restored.push((start + gap * stride) * 4 + 3);
+            }
+          }
+          lastVisible = i;
+          gapWidth = Infinity;
+        } else {
+          gapWidth = Math.min(gapWidth, strokeWidths[pixel]);
+        }
+      }
+    });
+    for (const alpha of restored) result[alpha] = source[alpha];
     preparedContext.putImageData(visibleOutline, 0, 0);
   }
   lineImage.onload = ()=>{prepareLineImage();render();}; lineImage.src = root.dataset.lineArt;
