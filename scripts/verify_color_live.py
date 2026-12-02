@@ -57,6 +57,17 @@ plugin = get_puzzle_type("color")
 numbered = plugin.manual_builder({"definition": json.dumps(definition), "_theme": "live"})
 free_definition = {**definition, "mode": "free", "regions": [{**region, "target": ""} for region in definition["regions"]]}
 free = plugin.manual_builder({"definition": json.dumps(free_definition), "_theme": "free"})
+landscape_buffer = BytesIO()
+line_fixture.resize((32, 16)).save(landscape_buffer, format="PNG")
+landscape_line_art = f"data:image/png;base64,{base64.b64encode(landscape_buffer.getvalue()).decode()}"
+landscape_definition = {
+    **free_definition, "width": 32, "line_art": landscape_line_art,
+    "regions": [
+        {"id": "left", "runs": [[y, 0, 15] for y in range(16)], "label": [8, 8], "target": ""},
+        {"id": "right", "runs": [[y, 16, 31] for y in range(16)], "label": [24, 8], "target": ""},
+    ],
+}
+landscape = plugin.manual_builder({"definition": json.dumps(landscape_definition), "_theme": "landscape"})
 progressive_definition = {
     **definition,
     "regions": [
@@ -75,7 +86,7 @@ with SessionLocal() as db:
     user = User(display_name="Color Player", is_admin=True, is_active=True, session_version=1, password_hash=hash_password("Account-test-123"))
     peer = User(display_name="Color Peer", is_admin=True, is_active=True, session_version=1, password_hash=hash_password("Account-test-456"))
     db.add_all([user, peer]); db.flush(); user_id = user.id; peer_id = peer.id
-    for puzzle_id, item in (("color-numbered", numbered), ("color-free", free), ("color-progressive", progressive)):
+    for puzzle_id, item in (("color-numbered", numbered), ("color-free", free), ("color-landscape", landscape), ("color-progressive", progressive)):
         db.add(Puzzle(id=puzzle_id, puzzle_type="color", title=item.title, theme="qa", difficulty="manual", prompt=item.prompt,
                       print_payload=item.print_payload, play_payload=item.play_payload, solution_payload=item.solution_payload,
                       puzzle_metadata=item.metadata, source="test", created_by_id=user_id))
@@ -151,11 +162,18 @@ try:
         assert "marked complete" in page.locator(".color-status").inner_text().lower()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
+        assert page.goto(base + "/puzzles/color-landscape").ok
+        wrap_box = page.locator(".color-stage-wrap").bounding_box()
+        stage_box = page.locator(".color-stage").bounding_box()
+        assert abs(wrap_box["height"] - stage_box["height"]) < 2, (wrap_box, stage_box)
+        assert abs(wrap_box["width"] / wrap_box["height"] - 2) < .05, wrap_box
+
         assert page.goto(base + "/puzzles/color-progressive").ok
         assert page.locator('[data-region-button]:not([hidden])').count() == 1
+        assert "1 of 3 regions revealed" in page.locator(".color-status").inner_text()
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(1,8,1,1).data).slice(0,3)") == [0, 255, 0]
         outline_pixels = page.locator("canvas:not([data-line-canvas])").evaluate("node => [7,8].map(x => Array.from(node.getContext('2d').getImageData(x,8,1,1).data).slice(0,3))")
-        assert min(sum(pixel) for pixel in outline_pixels) < 650, outline_pixels
+        assert outline_pixels == [[255, 255, 255], [255, 255, 255]], outline_pixels
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(10,8,1,1).data).slice(0,3)") == [255, 255, 255]
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(6,8,1,1).data).slice(0,3)") == [0, 0, 0]
         page.locator("[data-background-color]").fill("#abcdef"); page.locator("[data-background-apply-color]").click()
@@ -164,6 +182,7 @@ try:
         page.locator(".color-play details summary").click(); page.locator('[data-color="#FF0000"]').click(); page.locator('[data-region-button="a"]').click()
         assert page.locator('[data-region-button]:not([hidden])').count() == 2
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(5,8,1,1).data).slice(0,3)") == [255, 0, 0]
+        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(10,8,1,1).data).slice(0,3)") == [0, 0, 0]
         assert page.locator(".color-stage img").is_hidden()
         assert page.locator("canvas[data-line-canvas]").is_hidden()
         before_zoom = page.locator("[data-zoom]").input_value()
