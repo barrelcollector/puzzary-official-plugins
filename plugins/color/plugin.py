@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 import re
 from copy import deepcopy
@@ -25,6 +26,7 @@ MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_DATA_BYTES = 8 * 1024 * 1024
 MAX_DEFINITION_CHARS = 900_000
 MAX_DIMENSION = 4096
+MAX_PLAYER_BACKGROUND_CHARS = 56_000
 COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 REGION_ID = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
 DATA_URL = re.compile(r"^data:(image/(?:png|jpeg|webp|svg\+xml));base64,([A-Za-z0-9+/=]+)$")
@@ -226,20 +228,147 @@ def parse_definition(value: Any) -> dict:
         if not isinstance(label, list) or len(label) != 2:
             raise ValueError(f"Region {region_id} needs a label point")
         target = str(raw_region.get("target", "")).upper()
-        if mode == "numbers" and target not in seen_colors:
+        is_background = bool(raw_region.get("background", False))
+        if mode == "numbers" and not is_background and target not in seen_colors:
             raise ValueError(f"Region {region_id} needs a palette target color")
         regions.append({
             "id": region_id, "runs": runs, "label": [int(label[0]), int(label[1])],
-            "target": target if target in seen_colors else "",
-            "number": next((index + 1 for index, item in enumerate(palette) if item["color"] == target), 0),
+            "target": target if target in seen_colors and not is_background else "",
+            "number": next((index + 1 for index, item in enumerate(palette) if item["color"] == target), 0) if not is_background else 0,
+            "background": is_background,
         })
     if not 1 <= len(regions) <= 1000:
         raise ValueError("Color activities need 1 to 1000 fillable regions")
+    required_ids = [region["id"] for region in regions if not region["background"]]
+    if not required_ids:
+        raise ValueError("Color activities need at least one non-background region")
+    background = parse_background_definition(definition.get("background", {}))
+    progressive = parse_progressive_definition(definition.get("progressive", {}), regions, width, height)
     return {
         "schema": "puzzary.color.v1", "mode": mode, "width": width, "height": height,
         "line_art": normalized_line_art, "palette": palette, "regions": regions,
+        "background_region_ids": [region["id"] for region in regions if region["background"]],
+        "background_mask": {"region_ids": [region["id"] for region in regions if region["background"]]},
+        "background": background,
+        "progressive": progressive,
         "allow_custom": bool(definition.get("allow_custom", mode == "free")),
         "incorrect_feedback": bool(definition.get("incorrect_feedback", True)),
+    }
+
+
+def parse_background_definition(raw: Any) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    customizable = bool(raw.get("customizable", False))
+    default = raw.get("default", {}) if isinstance(raw.get("default"), dict) else {}
+    kind = str(default.get("kind", "none"))
+    if kind not in {"none", "color", "image"}:
+        kind = "none"
+    value = ""
+    if kind == "color":
+        value = str(default.get("value", "")).upper()
+        if not COLOR.fullmatch(value):
+            raise ValueError("Default background color must use #RRGGBB")
+    elif kind == "image":
+        value = validate_background_image(str(default.get("value", "")), MAX_DATA_BYTES)
+    fit = str(default.get("fit", "cover"))
+    position = str(default.get("position", "center"))
+    return {
+        "customizable": customizable,
+        "default": {
+            "kind": kind, "value": value,
+            "fit": fit if fit in {"cover", "contain", "stretch"} else "cover",
+            "position": position if position in {"center", "top", "bottom", "left", "right"} else "center",
+        },
+    }
+
+
+def validate_background_image(value: str, max_chars: int) -> str:
+    if len(value) > max_chars:
+        raise ValueError("Background image is too large")
+    match = DATA_URL.fullmatch(value)
+    if not match:
+        raise ValueError("Background image must be an embedded PNG, JPEG, WebP, or sanitized SVG")
+    decoded = base64.b64decode(match.group(2), validate=True)
+    validated_image(decoded, match.group(1))
+    return value
+
+
+def region_adjacency(regions: list[dict], width: int, height: int) -> dict[str, list[str]]:
+    eligible = [region for region in regions if not region.get("background")]
+    owner = [-1] * (width * height)
+    for index, region in enumerate(eligible):
+        for y, start, end in region["runs"]:
+            for x in range(start, end + 1):
+                owner[y * width + x] = index
+    neighbors = [set() for _region in eligible]
+    for y in range(height):
+        for x in range(width):
+            current = owner[y * width + x]
+            if current < 0:
+                continue
+            for offset in (1, width):
+                if offset == 1 and x + 1 >= width or offset == width and y + 1 >= height:
+                    continue
+                other = owner[y * width + x + offset]
+                if other >= 0 and other != current:
+                    neighbors[current].add(other); neighbors[other].add(current)
+    return {region["id"]: sorted(eligible[index]["id"] for index in values)
+            for region, values in zip(eligible, neighbors)}
+
+
+def distributed_region_order(regions: list[dict], preferred: list[str]) -> list[str]:
+    by_id = {region["id"]: region for region in regions if not region.get("background")}
+    remaining = set(by_id)
+    result = []
+    for region_id in preferred:
+        if region_id in remaining:
+            result.append(region_id); remaining.remove(region_id)
+    if not result and remaining:
+        first = min(remaining, key=lambda item: (by_id[item]["label"][0] + by_id[item]["label"][1], item))
+        result.append(first); remaining.remove(first)
+    while remaining:
+        next_id = max(remaining, key=lambda item: (
+            min((by_id[item]["label"][0] - by_id[selected]["label"][0]) ** 2
+                + (by_id[item]["label"][1] - by_id[selected]["label"][1]) ** 2 for selected in result),
+            item,
+        ))
+        result.append(next_id); remaining.remove(next_id)
+    return result
+
+
+def parse_progressive_definition(raw: Any, regions: list[dict], width: int, height: int) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    eligible = [region["id"] for region in regions if not region.get("background")]
+    eligible_set = set(eligible)
+    enabled = bool(raw.get("enabled", False))
+    rule = str(raw.get("rule", "adjacent"))
+    if rule not in {"adjacent", "sequential"}:
+        rule = "adjacent"
+    starting = list(dict.fromkeys(str(item) for item in raw.get("starting_region_ids", []) if str(item) in eligible_set))
+    if not starting:
+        starting = [eligible[0]]
+    adjacency = region_adjacency(regions, width, height)
+    if enabled and rule == "adjacent":
+        unseen = set(eligible)
+        while unseen:
+            root = next(iter(unseen)); component = {root}; queue = [root]; unseen.remove(root)
+            while queue:
+                item = queue.pop()
+                for neighbor in adjacency.get(item, []):
+                    if neighbor in unseen:
+                        unseen.remove(neighbor); component.add(neighbor); queue.append(neighbor)
+            if not component.intersection(starting):
+                starting.append(min(component))
+    sequence = list(dict.fromkeys(str(item) for item in raw.get("sequence", []) if str(item) in eligible_set))
+    sequence.extend(item for item in eligible if item not in sequence)
+    candidates = list(dict.fromkeys(str(item) for item in raw.get("candidate_region_ids", []) if str(item) in eligible_set))
+    candidates = distributed_region_order(regions, candidates or starting)
+    return {
+        "enabled": enabled, "rule": rule,
+        "starting_region_ids": starting, "sequence": sequence,
+        "adjacency": adjacency,
+        "scale_starting_regions": bool(raw.get("scale_starting_regions", False)),
+        "candidate_region_ids": candidates,
     }
 
 
@@ -248,14 +377,19 @@ def assemble(definition: dict, title: str = "Color") -> GeneratedPuzzle:
     solution = {
         "kind": "color",
         "mode": definition["mode"],
-        "targets": {region["id"]: region["target"] for region in definition["regions"] if region["target"]},
-        "region_ids": [region["id"] for region in definition["regions"]],
+        "targets": {region["id"]: region["target"] for region in definition["regions"] if region["target"] and not region.get("background")},
+        "region_ids": [region["id"] for region in definition["regions"] if not region.get("background")],
+        "background_region_ids": definition["background_region_ids"],
+        "background": definition["background"],
+        "progressive": definition["progressive"],
     }
     prompt = "Color each numbered region using the legend." if definition["mode"] == "numbers" else "Choose colors and fill the artwork. Mark it complete when you are happy with it."
     return GeneratedPuzzle(
         title=title, prompt=prompt, print_payload=public, play_payload=public,
         solution_payload=solution, hints=["Use Undo to reverse the most recent fill.", "Zoom in for smaller regions."],
-        metadata={"generator": "manual.color.v1", "mode": definition["mode"], "region_count": len(definition["regions"])},
+        metadata={"generator": "manual.color.v1", "mode": definition["mode"],
+                  "region_count": len(definition["regions"]), "background_region_count": len(definition["background_region_ids"]),
+                  "progressive_reveal": definition["progressive"]["enabled"]},
     )
 
 
@@ -279,10 +413,14 @@ def starter_definition() -> dict:
         regions.append({
             "id": f"r{index + 1}", "runs": [[y, x0, x1] for y in range(y0, y1 + 1)],
             "label": [(x0 + x1) // 2, (y0 + y1) // 2], "target": palette[index]["color"], "number": index + 1,
+            "background": False,
         })
     return {
         "schema": "puzzary.color.v1", "mode": "free", "width": 200, "height": 200,
         "line_art": data_url(svg, "image/svg+xml"), "palette": palette, "regions": regions,
+        "background_region_ids": [], "background_mask": {"region_ids": []},
+        "background": parse_background_definition({}),
+        "progressive": parse_progressive_definition({}, regions, 200, 200),
         "allow_custom": True, "incorrect_feedback": True,
     }
 
@@ -305,12 +443,101 @@ def normalized_answers(payload: Any, solution: dict) -> dict[str, str]:
     allowed = set(solution.get("region_ids", []))
     result = {}
     for key, value in supplied.items():
-        key, value = str(key), str(value).upper()
+        key = str(key)
+        raw_value = str(value)
+        value = raw_value if key == "__background" else raw_value.upper()
         if key == "__complete" and solution.get("mode") == "free" and value == "1":
             result[key] = value
+        elif key == "__background" and solution.get("background", {}).get("customizable"):
+            normalized = normalize_player_background(str(raw_value))
+            if normalized:
+                result[key] = normalized
         elif key in allowed and COLOR.fullmatch(value):
             result[key] = value
     return result
+
+
+def normalize_player_background(value: str) -> str:
+    if not value or len(value) > MAX_PLAYER_BACKGROUND_CHARS:
+        return ""
+    try:
+        item = json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return ""
+    if not isinstance(item, dict) or item.get("kind") not in {"color", "image"}:
+        return ""
+    kind = item["kind"]
+    raw_value = str(item.get("value", ""))
+    if kind == "color":
+        raw_value = raw_value.upper()
+        if not COLOR.fullmatch(raw_value):
+            return ""
+    else:
+        try:
+            raw_value = validate_background_image(raw_value, MAX_PLAYER_BACKGROUND_CHARS)
+        except (ValueError, binascii.Error):
+            return ""
+    fit = str(item.get("fit", "cover"))
+    position = str(item.get("position", "center"))
+    return json.dumps({
+        "kind": kind, "value": raw_value,
+        "fit": fit if fit in {"cover", "contain", "stretch"} else "cover",
+        "position": position if position in {"center", "top", "bottom", "left", "right"} else "center",
+    }, separators=(",", ":"))
+
+
+def background_state(answers: dict, solution: dict) -> dict:
+    custom = normalize_player_background(str(answers.get("__background", "")))
+    if custom:
+        return json.loads(custom)
+    return {"kind": "default"}
+
+
+def scaled_starting_regions(progressive: dict, participants: int) -> list[str]:
+    starts = list(progressive.get("starting_region_ids", []))
+    if progressive.get("scale_starting_regions"):
+        target = max(len(starts), max(1, participants))
+        starts.extend(item for item in progressive.get("candidate_region_ids", []) if item not in starts)
+        starts = starts[:target]
+    return starts
+
+
+def valid_reveal_fill(region_id: str, answers: dict, solution: dict) -> bool:
+    value = answers.get(region_id)
+    if not value:
+        return False
+    return solution.get("mode") == "free" or value == solution.get("targets", {}).get(region_id)
+
+
+def revealed_regions(answers: dict, solution: dict, participants: int = 1, existing: Any = None) -> list[str]:
+    progressive = solution.get("progressive", {})
+    eligible = list(solution.get("region_ids", []))
+    if not progressive.get("enabled"):
+        return eligible
+    revealed = set(item for item in (existing or []) if item in eligible)
+    revealed.update(scaled_starting_regions(progressive, participants))
+    if progressive.get("rule") == "sequential":
+        sequence = progressive.get("sequence", eligible)
+        while True:
+            painted = sum(valid_reveal_fill(item, answers, solution) for item in revealed)
+            desired = min(len(sequence), len(scaled_starting_regions(progressive, participants)) + painted)
+            before = len(revealed)
+            for item in sequence:
+                if len(revealed) >= desired:
+                    break
+                revealed.add(item)
+            if len(revealed) == before:
+                break
+    else:
+        while True:
+            unlocked = set(revealed)
+            for item in revealed:
+                if valid_reveal_fill(item, answers, solution):
+                    unlocked.update(progressive.get("adjacency", {}).get(item, []))
+            if unlocked == revealed:
+                break
+            revealed = unlocked
+    return [item for item in eligible if item in revealed]
 
 
 def collaboration(state: dict, action: dict, solution: dict) -> dict:
@@ -318,14 +545,19 @@ def collaboration(state: dict, action: dict, solution: dict) -> dict:
     result = deepcopy(state if isinstance(state, dict) else {})
     answers = normalized_answers(SimpleNamespace(answers=result.get("answers", {})), solution)
     kind = str(action.get("kind", "patch"))
+    participants = len(action.get("_participants", [])) or 1
+    before_revealed = revealed_regions(answers, solution, participants, result.get("revealed", []))
     if kind == "reset":
         if not action.get("_can_moderate"):
             raise ValueError("Only the group host or a moderator can reset the shared artwork.")
-        return {"answers": {}}
+        return {"answers": {}, "revealed": revealed_regions({}, solution, participants),
+                "background": background_state({}, solution)}
     if kind == "check":
         if action.get("changes"):
             raise ValueError("Color checking does not change shared regions.")
         result["answers"] = answers
+        result["revealed"] = before_revealed
+        result["background"] = background_state(answers, solution)
         return result
     if kind != "patch":
         raise ValueError("Unsupported Color group action.")
@@ -333,24 +565,36 @@ def collaboration(state: dict, action: dict, solution: dict) -> dict:
     valid_regions = set(solution.get("region_ids", []))
     mode = solution.get("mode")
     for raw_key, raw_value in action.get("changes", {}).items():
-        key, value = str(raw_key), str(raw_value).upper()
+        key = str(raw_key)
+        raw_text = str(raw_value)
+        value = raw_text if key == "__background" else raw_text.upper()
         if key == "__complete":
             if mode != "free" or value not in {"", "1"}:
                 raise ValueError("Invalid shared completion state.")
+        elif key == "__background":
+            if value and not normalize_player_background(raw_text):
+                raise ValueError("Invalid shared background state.")
+        elif key not in before_revealed and solution.get("progressive", {}).get("enabled"):
+            raise ValueError("That Color region has not been revealed yet.")
         elif key not in valid_regions or (value and not COLOR.fullmatch(value)):
             raise ValueError("Invalid Color region update.")
-        if value:
-            answers[key] = value
+        normalized_value = normalize_player_background(raw_text) if key == "__background" and value else value
+        if normalized_value:
+            answers[key] = normalized_value
         else:
             answers.pop(key, None)
-        if key != "__complete":
+        if key not in {"__complete", "__background"}:
             answers.pop("__complete", None)
     result["answers"] = answers
+    result["revealed"] = revealed_regions(answers, solution, participants, before_revealed)
+    result["background"] = background_state(answers, solution)
     return result
 
 
 def normalize_progress(payload: Any, solution: dict) -> dict:
-    return {"answers": normalized_answers(payload, solution)}
+    answers = normalized_answers(payload, solution)
+    return {"answers": answers, "revealed": revealed_regions(answers, solution),
+            "background": background_state(answers, solution)}
 
 
 def merge_progress(payload: Any, solution: dict, current: dict) -> dict:
@@ -359,7 +603,9 @@ def merge_progress(payload: Any, solution: dict, current: dict) -> dict:
     supplied = getattr(payload, "answers", {}) if payload is not None else {}
     if isinstance(supplied, dict):
         for key, raw_value in supplied.items():
-            key, value = str(key), str(raw_value).upper()
+            key = str(key)
+            raw_text = str(raw_value)
+            value = raw_text if key == "__background" else raw_text.upper()
             if value == "":
                 answers.pop(key, None)
             else:
@@ -367,6 +613,17 @@ def merge_progress(payload: Any, solution: dict, current: dict) -> dict:
                 if key in candidate:
                     answers[key] = candidate[key]
     result["answers"] = answers
+    result["revealed"] = revealed_regions(answers, solution, 1, result.get("revealed", []))
+    result["background"] = background_state(answers, solution)
+    return result
+
+
+def collaboration_setup(state: dict, _options: dict, solution: dict) -> dict:
+    result = deepcopy(state if isinstance(state, dict) else {})
+    answers = normalized_answers(SimpleNamespace(answers=result.get("answers", {})), solution)
+    result["answers"] = answers
+    result["revealed"] = revealed_regions(answers, solution)
+    result["background"] = background_state(answers, solution)
     return result
 
 
@@ -389,7 +646,8 @@ def check_answer(answer: str, solution: dict) -> tuple[bool, int, int]:
 
 
 def preview(print_payload: dict, _play_payload: dict, metadata: dict) -> dict:
-    return {"kind": "color", "mode": print_payload.get("mode", "free"), "region_count": len(print_payload.get("regions", [])), "meta": f"{metadata.get('region_count', 0)} regions"}
+    return {"kind": "color", "mode": print_payload.get("mode", "free"), "region_count": len(print_payload.get("regions", [])),
+            "meta": f"{metadata.get('region_count', 0)} regions, {metadata.get('background_region_count', 0)} background"}
 
 
 offline = {}
@@ -397,7 +655,7 @@ if "offline_game_data" in PuzzleType.__dataclass_fields__:
     offline = {
         "supports_offline": True,
         "offline_progress_fields": ("answers",),
-        "offline_notes": "Artwork, region geometry, palette, fills, undo, and completion checks work offline.",
+        "offline_notes": "Artwork, background assets, progressive reveal, region geometry, palette, fills, undo, and completion checks work offline.",
         "offline_validation": "local_rules",
     }
 
@@ -407,11 +665,12 @@ register_puzzle_type(PuzzleType(
     answer_checker=check_answer, progress_normalizer=normalize_progress, progress_merger=merge_progress,
     progress_counter=count_progress, description="Interactive and printable region coloring, with optional Color by Numbers.",
     supports_print=True, supports_web_play=True, source_requirements=(), theme_mode="free_text",
+    **({"supports_current_print": True} if "supports_current_print" in PuzzleType.__dataclass_fields__ else {}),
     generation_fields=(GenerationField("definition", "Color artwork and regions", "textarea", required=True, help_text="Choose an artwork file in the Color editor. Advanced users can inspect or edit the generated definition."),),
     manual_editor_fields=(GenerationField("definition", "Artwork and regions", "textarea", required=True, help_text="Use the artwork editor below, or edit the versioned JSON definition directly."),),
     manual_builder=manual, manual_editor_script="/plugins/color/static/color-editor.js?v=2",
-    play_script="/plugins/color/static/color.js?v=3", router=router, preview_builder=preview,
-    collaboration=collaboration, collaboration_value_limit=7,
+    play_script="/plugins/color/static/color.js?v=4", router=router, preview_builder=preview,
+    collaboration=collaboration, collaboration_setup=collaboration_setup, collaboration_value_limit=MAX_PLAYER_BACKGROUND_CHARS,
     private_metadata_keys=("manual_editor_options",), supports_solution_reveal=False,
     print_layout=PrintLayout(slug="color", sheet_class="print-layout-color", page_size="letter", include_open_link=False, instructions="Color the artwork.", max_width_px=900),
     **offline,
