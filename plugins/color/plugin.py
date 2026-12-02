@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import math
 import re
 from copy import deepcopy
 from io import BytesIO
@@ -301,17 +302,31 @@ def region_adjacency(regions: list[dict], width: int, height: int) -> dict[str, 
             for x in range(start, end + 1):
                 owner[y * width + x] = index
     neighbors = [set() for _region in eligible]
+    # Detected fill regions are separated by the authored line pixels, so they
+    # almost never touch directly.  Look across a small, scale-aware line gap
+    # and connect the first region found on the other side of that outline.
+    bridge = max(6, min(16, math.ceil(min(width, height) / 80)))
     for y in range(height):
         for x in range(width):
             current = owner[y * width + x]
             if current < 0:
                 continue
-            for offset in (1, width):
-                if offset == 1 and x + 1 >= width or offset == width and y + 1 >= height:
+            for dx, dy in ((1, 0), (0, 1)):
+                adjacent_x, adjacent_y = x + dx, y + dy
+                if adjacent_x >= width or adjacent_y >= height:
                     continue
-                other = owner[y * width + x + offset]
-                if other >= 0 and other != current:
-                    neighbors[current].add(other); neighbors[other].add(current)
+                if owner[adjacent_y * width + adjacent_x] == current:
+                    continue
+                for distance in range(1, bridge + 1):
+                    next_x, next_y = x + dx * distance, y + dy * distance
+                    if next_x >= width or next_y >= height:
+                        break
+                    other = owner[next_y * width + next_x]
+                    if other == current:
+                        break
+                    if other >= 0:
+                        neighbors[current].add(other); neighbors[other].add(current)
+                        break
     return {region["id"]: sorted(eligible[index]["id"] for index in values)
             for region, values in zip(eligible, neighbors)}
 
@@ -348,6 +363,13 @@ def parse_progressive_definition(raw: Any, regions: list[dict], width: int, heig
     if not starting:
         starting = [eligible[0]]
     adjacency = region_adjacency(regions, width, height)
+    saved_adjacency = raw.get("adjacency")
+    if (enabled and rule == "adjacent" and len(starting) == len(eligible) > 1
+            and isinstance(saved_adjacency, dict)
+            and not any(saved_adjacency.get(item) for item in eligible)):
+        # Color 0.1.11 and earlier stored every isolated fill as a start when
+        # line pixels kept the old adjacency detector from seeing neighbors.
+        starting = [eligible[0]]
     if enabled and rule == "adjacent":
         unseen = set(eligible)
         while unseen:
