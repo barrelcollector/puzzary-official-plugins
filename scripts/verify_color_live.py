@@ -68,8 +68,12 @@ landscape_definition = {
     ],
 }
 landscape = plugin.manual_builder({"definition": json.dumps(landscape_definition), "_theme": "landscape"})
-progressive_art = line_fixture.copy()
-ImageDraw.Draw(progressive_art).line((8, 0, 8, 15), fill="black", width=1)
+progressive_art = Image.new("RGB", (16, 16), "white")
+progressive_draw = ImageDraw.Draw(progressive_art)
+progressive_draw.line((6, 0, 6, 15), fill="black")
+progressive_draw.rectangle((8, 0, 9, 15), fill="black")
+progressive_draw.line((12, 0, 12, 15), fill="black")
+progressive_draw.line((9, 4, 12, 4), fill="black")
 progressive_buffer = BytesIO()
 progressive_art.save(progressive_buffer, format="PNG")
 progressive_definition = {
@@ -78,8 +82,8 @@ progressive_definition = {
     "regions": [
         {"id": "back", "runs": [[y, 0, 3] for y in range(16)], "label": [2, 8], "background": True},
         {"id": "a", "runs": [[y, 4, 6] for y in range(16)], "label": [5, 8], "target": "#FF0000"},
-        {"id": "b", "runs": [[y, 8, 11] for y in range(16)], "label": [10, 8], "target": "#0000FF"},
-        {"id": "c", "runs": [[y, 12, 15] for y in range(16)], "label": [14, 8], "target": "#FF0000"},
+        {"id": "b", "runs": [[y, 10, 11] for y in range(16)], "label": [10, 8], "target": "#0000FF"},
+        {"id": "c", "runs": [[y, 13, 15] for y in range(16)], "label": [14, 8], "target": "#FF0000"},
     ],
     "background": {"customizable": True, "default": {"kind": "color", "value": "#00FF00"}},
     "progressive": {"enabled": True, "rule": "adjacent", "starting_region_ids": ["a"]},
@@ -183,9 +187,13 @@ try:
         assert page.locator('[data-region-button]:not([hidden])').count() == 1
         assert "1 of 3 regions revealed" in page.locator(".color-status").inner_text()
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(1,8,1,1).data).slice(0,3)") == [0, 255, 0]
-        outline_pixels = page.locator("canvas:not([data-line-canvas])").evaluate("node => [7,8].map(x => Array.from(node.getContext('2d').getImageData(x,8,1,1).data).slice(0,3))")
-        # Close the unowned white sliver at x=7 while the next region stays hidden.
-        assert outline_pixels == [[0, 0, 0], [255, 255, 255]], outline_pixels
+        outline_pixels = page.locator("canvas:not([data-line-canvas])").evaluate(
+            "node => [6,7,8,9].map(x => Array.from(node.getContext('2d').getImageData(x,8,1,1).data).slice(0,3))"
+        )
+        assert outline_pixels == [[0, 0, 0]] * 4, outline_pixels
+        assert page.locator("canvas:not([data-line-canvas])").evaluate(
+            "node => [11,12].map(x => node.getContext('2d').getImageData(x,4,1,1).data[0])"
+        ) == [255, 255], "The connected stroke must stay hidden beyond the revealed boundary"
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(10,8,1,1).data).slice(0,3)") == [255, 255, 255]
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(6,8,1,1).data).slice(0,3)") == [0, 0, 0]
         page.locator("[data-background-color]").fill("#abcdef"); page.locator("[data-background-apply-color]").click()
@@ -194,7 +202,7 @@ try:
         page.locator(".color-play details summary").click(); page.locator('[data-color="#FF0000"]').click(); page.locator('[data-region-button="a"]').click()
         assert page.locator('[data-region-button]:not([hidden])').count() == 2
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(5,8,1,1).data).slice(0,3)") == [255, 0, 0]
-        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(10,8,1,1).data).slice(0,3)") == [0, 0, 0]
+        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(12,8,1,1).data).slice(0,3)") == [0, 0, 0]
         assert page.locator(".color-stage img").is_hidden()
         assert page.locator("canvas[data-line-canvas]").is_hidden()
         before_zoom = page.locator("[data-zoom]").input_value()

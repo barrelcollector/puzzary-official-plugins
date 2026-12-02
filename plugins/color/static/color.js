@@ -16,7 +16,7 @@
   requiredRegions.forEach((region, index) => region.runs.forEach(([y, start, end]) => {
     for (let x = start; x <= end; x += 1) regionAt[y * width + x] = index + 1;
   }));
-  const outlinePadding = Math.max(1, Math.min(4, Math.ceil(Math.min(width, height) / 300)));
+  const maxOutlineGap = Math.max(1, Math.min(4, Math.ceil(Math.min(width, height) / 300)));
   let answers = {};
   try { answers = JSON.parse(root.dataset.answers || "{}"); } catch (_error) { answers = {}; }
   let revealed = new Set(JSON.parse(root.dataset.revealed || "[]"));
@@ -25,6 +25,7 @@
   let saving = false, dirty = false, completed = false, groupSnapshot = null, feedback = "";
   let backgroundImage = null, backgroundImageSource = "";
   const group = window.PuzzaryGroup || null, lineImage = new Image(), preparedLines = document.createElement("canvas"), preparedContext = preparedLines.getContext("2d",{willReadFrequently:true});
+  let outlinePixels, visibleOutline, strokeWidths;
   function prepareLineImage() {
     preparedLines.width = width;
     preparedLines.height = height;
@@ -36,7 +37,20 @@
         data[offset + 3] = 0;
       }
     }
-    if (progressive.enabled) closeOutlineSlivers(data);
+    if (progressive.enabled) {
+      closeOutlineSlivers(data);
+      outlinePixels = pixels;
+      visibleOutline = preparedContext.createImageData(width, height);
+      visibleOutline.data.set(data);
+      strokeWidths = new Uint16Array(width * height);
+      strokeWidths.fill(65535);
+      scanStrokeRuns((start, stride, length) => {
+        for (let i = 0; i < length; i += 1) {
+          const pixel = start + i * stride;
+          strokeWidths[pixel] = Math.min(strokeWidths[pixel], length);
+        }
+      });
+    }
     preparedContext.putImageData(pixels, 0, 0);
   }
 
@@ -56,7 +70,7 @@
         const pixel = start + position * stride;
         const offset = pixel * 4;
         if (isInk(offset)) {
-          if (previousInk >= 0 && position - previousInk <= outlinePadding + 1) {
+          if (previousInk >= 0 && position - previousInk <= maxOutlineGap + 1) {
             for (let gap = previousInk + 1; gap < position; gap += 1) {
               gaps.set((start + gap * stride) * 4, offset);
             }
@@ -73,15 +87,57 @@
     for (let x = 0; x < width; x += 1) scanLine(x, width, height);
     for (const [gap, ink] of gaps) data.copyWithin(gap, ink, ink + 4);
   }
+
+  function scanStrokeRuns(visit) {
+    const data = outlinePixels.data;
+    function scan(start, stride, length) {
+      let position = 0;
+      while (position < length) {
+        const first = position;
+        while (position < length && data[(start + position * stride) * 4 + 3]) position += 1;
+        if (position > first) {
+          const before = first > 0 ? regionAt[start + (first - 1) * stride] : 0;
+          const after = position < length ? regionAt[start + position * stride] : 0;
+          visit(start + first * stride, stride, position - first, before, after);
+        }
+        position += 1;
+      }
+    }
+    for (let y = 0; y < height; y += 1) scan(y * width, 1, width);
+    for (let x = 0; x < width; x += 1) scan(x, width, height);
+  }
+
+  function revealOutline(visible) {
+    const shown = [false, ...requiredRegions.map(region => visible.has(region.id))];
+    const source = outlinePixels.data, result = visibleOutline.data;
+    for (let pixel = 0; pixel < regionAt.length; pixel += 1) {
+      const alpha = pixel * 4 + 3;
+      result[alpha] = shown[regionAt[pixel]] ? source[alpha] : 0;
+    }
+    // Use the shorter cross-section at each pixel to reveal across a stroke.
+    // Following the longer run could reveal an entire connected outline.
+    scanStrokeRuns((start, stride, length, before, after) => {
+      function revealFrom(pixel, step) {
+        for (let i = 0; i < length; i += 1, pixel += step) {
+          if (strokeWidths[pixel] < length) break;
+          const alpha = pixel * 4 + 3;
+          result[alpha] = source[alpha];
+        }
+      }
+      if (shown[before]) revealFrom(start, stride);
+      if (shown[after]) revealFrom(start + (length - 1) * stride, -stride);
+    });
+    preparedContext.putImageData(visibleOutline, 0, 0);
+  }
   lineImage.onload = ()=>{prepareLineImage();render();}; lineImage.src = root.dataset.lineArt;
 
   function fillRuns(target, region, color) {
     target.fillStyle = color;
     region.runs.forEach(([y, start, end]) => target.fillRect(start, y, end - start + 1, 1));
   }
-  function maskRegions(target, items, padding=0) {
+  function maskRegions(target, items) {
     target.beginPath();
-    items.forEach(region => region.runs.forEach(([y, start, end]) => target.rect(start-padding, y-padding, end-start+1+padding*2, 1+padding*2)));
+    items.forEach(region => region.runs.forEach(([y, start, end]) => target.rect(start, y, end-start+1, 1)));
     target.clip();
   }
   function imageBox(image, fit, position) {
@@ -116,7 +172,17 @@
     if(state.kind==="color"&&/^#[0-9A-F]{6}$/i.test(state.value||""))backgroundRegions.forEach(region=>fillRuns(context,region,state.value));
     else if(state.kind==="image"&&state.value){loadBackground(state.value);if(backgroundImage?.complete&&backgroundImage.naturalWidth){context.save();maskRegions(context,backgroundRegions);const box=imageBox(backgroundImage,state.fit||"cover",state.position||"center");context.drawImage(backgroundImage,box.x,box.y,box.width,box.height);context.restore();}}
   }
-  function renderLines(visible){lineContext.clearRect(0,0,width,height);lineElement.hidden=true;lineCanvas.hidden=true;if(!lineImage.complete||!lineImage.naturalWidth||!preparedLines.width)return;context.save();if(progressive.enabled){const shown=requiredRegions.filter(region=>visible.has(region.id));maskRegions(context,shown,outlinePadding);}context.drawImage(preparedLines,0,0);context.restore();}
+  function renderLines(visible) {
+    lineContext.clearRect(0, 0, width, height);
+    lineElement.hidden = true;
+    lineCanvas.hidden = true;
+    if (!lineImage.complete || !lineImage.naturalWidth || !preparedLines.width) return;
+    if (progressive.enabled) {
+      if (visible.size === requiredRegions.length) preparedContext.putImageData(outlinePixels, 0, 0);
+      else revealOutline(visible);
+    }
+    context.drawImage(preparedLines, 0, 0);
+  }
   function render(){
     revealed=deriveRevealed();context.clearRect(0,0,width,height);renderBackground();requiredRegions.forEach(region=>{if(revealed.has(region.id)&&answers[region.id])fillRuns(context,region,answers[region.id]);});renderLines(revealed);
     root.querySelectorAll("[data-region-button]").forEach(button=>{const available=revealed.has(button.dataset.regionButton);button.hidden=progressive.enabled&&!available;button.disabled=!available;});
