@@ -36,7 +36,9 @@ from app.models import Puzzle, User
 from app.puzzles import get_puzzle_type
 
 
-png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFElEQVR42mNkYGD4z0ABYBw1AABJAAH6yY8pAAAAAElFTkSuQmCC")
+png_buffer = BytesIO()
+Image.new("RGB", (16, 16), "white").save(png_buffer, format="PNG")
+png = png_buffer.getvalue()
 line_art = f"data:image/png;base64,{base64.b64encode(png).decode()}"
 definition = {
     "schema": "puzzary.color.v1", "mode": "numbers", "width": 16, "height": 16,
@@ -131,7 +133,8 @@ try:
         page.wait_for_timeout(400); page.reload()
         assert page.locator(".color-status").inner_text().startswith("1 of 2")
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => node.getContext('2d').getImageData(2,2,1,1).data[0]") == 255
-        assert page.locator(".color-stage img").evaluate("node => getComputedStyle(node).mixBlendMode") == "multiply"
+        assert page.locator(".color-stage img").is_hidden()
+        assert page.locator("canvas[data-line-canvas]").is_hidden()
         page.locator(".color-play details summary").click(); page.locator('[data-color="#0000FF"]').click(); page.locator('[data-region-button="right"]').click(); page.locator("[data-check]").click()
         assert "complete" in page.locator(".color-status").inner_text().lower()
         page.locator("[data-undo]").click(); assert page.locator("[data-redo]").is_enabled()
@@ -151,6 +154,9 @@ try:
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(1,8,1,1).data).slice(0,3)") == [171, 205, 239]
         page.locator(".color-play details summary").click(); page.locator('[data-color="#FF0000"]').click(); page.locator('[data-region-button="a"]').click()
         assert page.locator('[data-region-button]:not([hidden])').count() == 2
+        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(5,8,1,1).data).slice(0,3)") == [255, 0, 0]
+        assert page.locator(".color-stage img").is_hidden()
+        assert page.locator("canvas[data-line-canvas]").is_hidden()
         before_zoom = page.locator("[data-zoom]").input_value()
         page.locator(".color-stage-wrap").dispatch_event("wheel", {"deltaY": -120, "clientX": 160, "clientY": 420})
         assert page.locator("[data-zoom]").input_value() != before_zoom
