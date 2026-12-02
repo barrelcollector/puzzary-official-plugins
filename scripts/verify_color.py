@@ -200,7 +200,8 @@ assert "pointerSurface(){return{element:canvas" in color_script
 assert "data-pan" in color_script and "PointerEvent" not in color_script
 assert 'context.globalCompositeOperation="multiply"' in color_script
 assert "lineElement.hidden=true;lineCanvas.hidden=true" in color_script
-assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.8"
+assert "outlinePadding" in color_script and "maskRegions(context,shown,outlinePadding)" in color_script
+assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.9"
 for relative in (
     "templates/puzzle_types/color.html", "templates/puzzle_print/color.html",
     "templates/puzzle_solutions/color.html", "static/color.js", "static/color-editor.js",

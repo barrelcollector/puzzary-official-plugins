@@ -15,7 +15,7 @@ import time
 from io import BytesIO
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 CORE_ROOT = Path(os.environ["PUZZARY_CORE_ROOT"]).resolve()
@@ -37,7 +37,11 @@ from app.puzzles import get_puzzle_type
 
 
 png_buffer = BytesIO()
-Image.new("RGB", (16, 16), "white").save(png_buffer, format="PNG")
+line_fixture = Image.new("RGB", (16, 16), "white")
+line_draw = ImageDraw.Draw(line_fixture)
+for x in (4, 8, 10, 12):
+    line_draw.line((x, 0, x, 15), fill="black", width=1)
+line_fixture.save(png_buffer, format="PNG")
 png = png_buffer.getvalue()
 line_art = f"data:image/png;base64,{base64.b64encode(png).decode()}"
 definition = {
@@ -149,6 +153,8 @@ try:
         assert page.goto(base + "/puzzles/color-progressive").ok
         assert page.locator('[data-region-button]:not([hidden])').count() == 1
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(1,8,1,1).data).slice(0,3)") == [0, 255, 0]
+        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(8,8,1,1).data).slice(0,3)") == [0, 0, 0]
+        assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(10,8,1,1).data).slice(0,3)") == [255, 255, 255]
         page.locator("[data-background-color]").fill("#abcdef"); page.locator("[data-background-apply-color]").click()
         page.wait_for_timeout(400); page.reload()
         assert page.locator("canvas:not([data-line-canvas])").evaluate("node => Array.from(node.getContext('2d').getImageData(1,8,1,1).data).slice(0,3)") == [171, 205, 239]

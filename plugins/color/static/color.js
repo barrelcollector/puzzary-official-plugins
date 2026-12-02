@@ -30,9 +30,9 @@
     target.fillStyle = color;
     region.runs.forEach(([y, start, end]) => target.fillRect(start, y, end - start + 1, 1));
   }
-  function maskRegions(target, items) {
+  function maskRegions(target, items, padding=0) {
     target.beginPath();
-    items.forEach(region => region.runs.forEach(([y, start, end]) => target.rect(start, y, end - start + 1, 1)));
+    items.forEach(region => region.runs.forEach(([y, start, end]) => target.rect(start-padding, y-padding, end-start+1+padding*2, 1+padding*2)));
     target.clip();
   }
   function imageBox(image, fit, position) {
@@ -67,7 +67,7 @@
     if(state.kind==="color"&&/^#[0-9A-F]{6}$/i.test(state.value||""))backgroundRegions.forEach(region=>fillRuns(context,region,state.value));
     else if(state.kind==="image"&&state.value){loadBackground(state.value);if(backgroundImage?.complete&&backgroundImage.naturalWidth){context.save();maskRegions(context,backgroundRegions);const box=imageBox(backgroundImage,state.fit||"cover",state.position||"center");context.drawImage(backgroundImage,box.x,box.y,box.width,box.height);context.restore();}}
   }
-  function renderLines(visible){lineContext.clearRect(0,0,width,height);lineElement.hidden=true;lineCanvas.hidden=true;if(!lineImage.complete||!lineImage.naturalWidth)return;context.save();if(progressive.enabled){const shown=regions.filter(region=>region.background||visible.has(region.id));maskRegions(context,shown);}context.globalCompositeOperation="multiply";context.drawImage(lineImage,0,0,width,height);context.restore();}
+  function renderLines(visible){lineContext.clearRect(0,0,width,height);lineElement.hidden=true;lineCanvas.hidden=true;if(!lineImage.complete||!lineImage.naturalWidth)return;context.save();if(progressive.enabled){const shown=regions.filter(region=>region.background||visible.has(region.id)),outlinePadding=Math.max(1,Math.min(4,Math.ceil(Math.min(width,height)/300)));maskRegions(context,shown,outlinePadding);}context.globalCompositeOperation="multiply";context.drawImage(lineImage,0,0,width,height);context.restore();}
   function render(){
     revealed=deriveRevealed(revealed);context.clearRect(0,0,width,height);renderBackground();requiredRegions.forEach(region=>{if(revealed.has(region.id)&&answers[region.id])fillRuns(context,region,answers[region.id]);});renderLines(revealed);
     root.querySelectorAll("[data-region-button]").forEach(button=>{const available=revealed.has(button.dataset.regionButton);button.hidden=progressive.enabled&&!available;button.disabled=!available;});
