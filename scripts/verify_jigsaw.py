@@ -91,9 +91,9 @@ assert (width, height) == (100, 80) and b"script" not in clean and b"onclick" no
 plugin = registered[-1]
 assert plugin.slug == "jigsaw" and getattr(plugin, "supports_web_play", True) and getattr(plugin, "supports_print", True)
 assert plugin.manual_builder is module.manual and plugin.collaboration is module.collaboration
-assert plugin.manual_editor_script.endswith("jigsaw-editor.js?v=1") and plugin.play_script.endswith("jigsaw.js?v=10")
+assert plugin.manual_editor_script.endswith("jigsaw-editor.js?v=1") and plugin.play_script.endswith("jigsaw.js?v=11")
 assert {field.args[0] for field in plugin.generation_fields} >= {"edge_style", "edge_complexity", "show_reference", "reference_opacity"}
-assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.1"
+assert json.loads((PACKAGE / "puzzary-plugin.json").read_text(encoding="utf-8"))["version"] == "0.1.2"
 for relative in (
     "templates/puzzle_types/jigsaw.html", "templates/puzzle_print/jigsaw.html",
     "templates/puzzle_solutions/jigsaw.html", "static/jigsaw.js", "static/jigsaw-editor.js",
