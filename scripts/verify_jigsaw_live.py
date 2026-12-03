@@ -23,7 +23,7 @@ os.environ.update({
 })
 
 from itsdangerous import TimestampSigner
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from app.database import Base, SessionLocal, engine
 from app.main import SESSION_SECRET, hash_password
 from app.models import Puzzle, User
@@ -41,7 +41,8 @@ rectangular = plugin.generator("rectangular", "easy", None, "jigsaw-rect", {"ima
 Base.metadata.drop_all(engine); Base.metadata.create_all(engine)
 with SessionLocal() as db:
     user = User(display_name="Jigsaw Player", is_admin=True, is_active=True, session_version=1, password_hash=hash_password("Account-test-123"))
-    db.add(user); db.flush(); user_id = user.id
+    peer = User(display_name="Jigsaw Peer", is_admin=True, is_active=True, session_version=1, password_hash=hash_password("Account-test-456"))
+    db.add_all([user, peer]); db.flush(); user_id = user.id; peer_id = peer.id
     db.add(Puzzle(id="jigsaw-live", puzzle_type="jigsaw", title=generated.title, theme="qa", difficulty="easy", prompt=generated.prompt,
                   print_payload=generated.print_payload, play_payload=generated.play_payload, solution_payload=generated.solution_payload,
                   puzzle_metadata=generated.metadata, source="test", created_by_id=user_id))
@@ -50,15 +51,16 @@ with SessionLocal() as db:
                   puzzle_metadata=rectangular.metadata, source="test", created_by_id=user_id))
     db.commit()
 
-payload = base64.b64encode(json.dumps({"user_id": user_id, "session_version": 1}).encode())
-cookie = TimestampSigner(SESSION_SECRET).sign(payload).decode()
+def session_cookie(account_id):
+    payload = base64.b64encode(json.dumps({"user_id": account_id, "session_version": 1}).encode())
+    return TimestampSigner(SESSION_SECRET).sign(payload).decode()
 base = "http://127.0.0.1:8913"
 server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8913"], cwd=CORE_ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         context = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
-        context.add_cookies([{"name": "session", "value": cookie, "url": base}])
+        context.add_cookies([{"name": "session", "value": session_cookie(user_id), "url": base}])
         for _ in range(100):
             try:
                 if context.request.get(base + "/health").ok: break
@@ -97,7 +99,14 @@ try:
         board_box = page.locator(".jigsaw-board").bounding_box(); assert board_box
         assert board_box["x"] >= 0 and board_box["x"] + board_box["width"] <= 390
         assert board_box["y"] + board_box["height"] <= 844
-        assert len(page.locator(".jigsaw-tray").evaluate("node => getComputedStyle(node).gridTemplateColumns.split(' ')")) == 3
+        placed_size = page.locator('[data-slot="s1-1"]').bounding_box()
+        tray_size = page.locator('[data-piece="p1"]').bounding_box()
+        preview_size = page.locator('[data-piece-preview="p1"]').evaluate(
+            "node => ({width: node.width, height: node.height})"
+        )
+        for dimension in ("width", "height"):
+            assert abs(tray_size[dimension] - placed_size[dimension] * 1.2) < 1
+            assert abs(tray_size[dimension] - preview_size[dimension]) < 1
         assert page.locator(".jigsaw-tray").evaluate("node => getComputedStyle(node).maxHeight") == "288px"
         page.locator('[data-piece="p1"]').click(); page.locator('[data-slot="s1-1"]').click()
         page.wait_for_timeout(300); page.reload()
@@ -122,18 +131,91 @@ try:
         page.locator('[data-piece="p2"]').dispatch_event("dragend", {"dataTransfer": data_transfer})
         assert page.locator('.jigsaw-drag-preview.is-active').count() == 0
         assert page.locator(".jigsaw-drag-preview").evaluate_all("nodes => nodes.every(node => getComputedStyle(node).display === 'none')")
+        page.locator('[data-piece="p2"]').scroll_into_view_if_needed()
+        page.evaluate("y => window.scrollBy(0, y - 80)", page.locator('[data-slot="s1-2"]').bounding_box()["y"])
+        page.evaluate("delete window.__jigsawDragImage")
         page.locator('[data-piece="p2"]').drag_to(page.locator('[data-slot="s1-2"]'))
         drag_image = page.evaluate("window.__jigsawDragImage")
         assert drag_image["tag"] == "CANVAS"
         assert drag_image["visible"] == 0 and drag_image["width"] == drag_image["height"] == 1
         assert page.locator(".jigsaw-drag-preview").count() == 9
-        page.wait_for_timeout(250); assert page.locator('[data-slot="s1-2"] [data-piece="p2"]').count() == 1
+        page.wait_for_timeout(250); assert page.locator('[data-slot="s1-2"] [data-piece="p2"]').count() == 1, page.locator(".jigsaw-status").inner_text()
         page.locator('[data-slot="s1-2"] [data-piece="p2"]').click()
         page.wait_for_timeout(250); page.reload()
         assert page.locator('.jigsaw-tray [data-piece="p2"]').count() == 1
         page.locator('[data-piece="p2"]').click(); page.locator('[data-slot="s1-2"]').click()
 
-        for index in range(3, 10):
+        # Use browser-level touch input so native scrolling and pointer
+        # capture participate in the test, including compatibility clicks.
+        touch = context.new_cdp_session(page)
+
+        def touch_at(kind, *points):
+            touch.send("Input.dispatchTouchEvent", {
+                "type": kind,
+                "touchPoints": [{"x": x, "y": y, "id": index} for index, (x, y) in enumerate(points)],
+            })
+
+        def center(selector):
+            box = page.locator(selector).bounding_box()
+            assert box
+            return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+        piece3 = page.locator('[data-piece="p3"]')
+        piece3.scroll_into_view_if_needed()
+        page.evaluate("y => window.scrollBy(0, y - 80)", center('[data-slot="s1-3"]')[1])
+        start = center('[data-piece="p3"]')
+        target = center('[data-slot="s1-3"]')
+        assert all(0 < y < 844 for _, y in (start, target)), (start, target)
+        touch_at("touchStart", start)
+        assert piece3.get_attribute("draggable") == "false"
+        assert piece3.evaluate("""node => !node.dispatchEvent(
+            new MouseEvent('contextmenu', {bubbles: true, cancelable: true}))""")
+        touch_at("touchMove", target)
+        assert active_preview.is_visible()
+        assert page.locator('[data-slot="s1-3"]').evaluate("node => node.classList.contains('is-target')")
+        touch_at("touchCancel")
+        assert not active_preview.count()
+        assert page.locator('.jigsaw-tray [data-piece="p3"]').count() == 1
+        assert not page.locator(".jigsaw-slot.is-target").count()
+
+        touch_at("touchStart", start)
+        touch_at("touchMove", target)
+        touch_at("touchStart", target, (target[0] - 45, target[1]))
+        assert not active_preview.count()
+        touch_at("touchEnd")
+        assert page.locator('.jigsaw-tray [data-piece="p3"]').count() == 1
+
+        page.locator("[data-puzzle-focus-toggle]").click()
+        assert page.locator("body").evaluate("node => node.classList.contains('puzzle-focus-mode')")
+        piece3.scroll_into_view_if_needed()
+        start = center('[data-piece="p3"]')
+        previous_scroll = page.evaluate("window.scrollY")
+        touch_at("touchStart", start)
+        touch_at("touchMove", (start[0], 20))
+        page.wait_for_function("previous => window.scrollY < previous", arg=previous_scroll)
+        touch_at("touchCancel")
+        assert not active_preview.count()
+        assert page.locator('.jigsaw-tray [data-piece="p3"]').count() == 1
+
+        piece3.scroll_into_view_if_needed()
+        page.evaluate("y => window.scrollBy(0, y - 80)", center('[data-slot="s1-3"]')[1])
+        start = center('[data-piece="p3"]')
+        target = center('[data-slot="s1-3"]')
+        touch_at("touchStart", start)
+        touch_at("touchMove", target)
+        preview = active_preview.bounding_box()
+        assert preview and abs(preview["x"] + preview["width"] / 2 - target[0]) < 2
+        touch_at("touchEnd")
+        assert not active_preview.count()
+        assert page.locator('[data-slot="s1-3"] [data-piece="p3"]').count() == 1
+
+        page.locator('[data-piece="p4"]').tap()
+        expect(page.locator('[data-piece="p4"]')).to_have_attribute("aria-pressed", "true")
+        page.locator('[data-slot="s2-1"]').tap()
+        expect(page.locator('[data-slot="s2-1"] [data-piece="p4"]')).to_have_count(1)
+        page.locator("[data-puzzle-focus-toggle]").click()
+
+        for index in range(5, 10):
             row = (index - 1) // 3 + 1; column = (index - 1) % 3 + 1
             page.locator(f'[data-piece="p{index}"]').click(); page.locator(f'[data-slot="s{row}-{column}"]').click()
         completion_status = page.locator(".jigsaw-status").inner_text()
@@ -147,6 +229,10 @@ try:
         assert printable.ok and "jigsaw-print-paths" in printable.text()
         rect_page = context.new_page(); rect_page.set_default_timeout(6000); assert rect_page.goto(base + "/puzzles/jigsaw-rect").ok
         assert rect_page.locator("[data-jigsaw-reference-toggle]").count() == 0
+        rect_piece = rect_page.locator('[data-piece="p1"]').bounding_box()
+        rect_slot = rect_page.locator('[data-slot="s1-1"]').bounding_box()
+        for dimension in ("width", "height"):
+            assert abs(rect_piece[dimension] - rect_slot[dimension]) < 1
         for index in range(1, 10):
             row = (index - 1) // 3 + 1; column = (index - 1) % 3 + 1
             rect_page.locator(f'[data-piece="p{index}"]').click(); rect_page.locator(f'[data-slot="s{row}-{column}"]').click()
@@ -154,9 +240,33 @@ try:
         assert rect_alpha >= 245, rect_alpha
         assert "jigsaw-print-grid" in context.request.get(base + "/puzzles/jigsaw-rect/print/render").text()
         rect_page.close()
+
+        created = context.request.post(base + "/api/puzzles/jigsaw-rect/groups", data={
+            "participant_limit": 2, "approval_required": False, "allow_guests": False,
+            "password": "", "remove_password": False, "public_lobby": False, "puzzle_options": {},
+        })
+        assert created.ok, created.text()
+        group = created.json()
+        peer_context = browser.new_context(viewport={"width": 1180, "height": 900})
+        peer_context.add_cookies([{"name": "session", "value": session_cookie(peer_id), "url": base}])
+        joined = peer_context.request.post(base + "/api/groups/join", data={"code": group["code"]})
+        assert joined.ok, joined.text()
+        peer_page = peer_context.new_page()
+        assert page.goto(base + group["url"]).ok
+        assert peer_page.goto(base + joined.json()["url"]).ok
+        page.locator('.jigsaw-tray [data-piece="p1"]').scroll_into_view_if_needed()
+        page.evaluate("y => window.scrollBy(0, y - 80)", center('[data-slot="s1-1"]')[1])
+        start = center('[data-piece="p1"]')
+        target = center('[data-slot="s1-1"]')
+        touch_at("touchStart", start)
+        touch_at("touchMove", target)
+        touch_at("touchEnd")
+        shared_piece = '[data-slot="s1-1"] [data-piece="p1"]'
+        expect(page.locator(shared_piece)).to_have_count(1)
+        expect(peer_page.locator(shared_piece)).to_have_count(1, timeout=8000)
         browser.close()
 finally:
     if server.poll() is None:
         server.terminate(); server.wait(timeout=15)
 
-print("Jigsaw varied geometry, seamless 2x-DPR assembly, persisted reference overlay, drag placement, completion, print paths, and mobile layout passed.")
+print("Jigsaw touch dragging, cancellation, second-finger interruption, edge scrolling, Focus Mode, tap placement, mouse dragging, Group Solve, persistence, and print passed.")

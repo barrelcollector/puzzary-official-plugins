@@ -32,6 +32,8 @@
   transparentDragImage.style.cssText="position:fixed;left:0;top:0;z-index:-1;pointer-events:none";
   document.body.append(transparentDragImage);
   let activeDragPreview=null;
+  let touchDrag = null;
+  let ignoreTouchClick = false;
 
   const referenceToggle=root.querySelector("[data-jigsaw-reference-toggle]");
   const referenceOpacity=root.querySelector("[data-jigsaw-reference-opacity]");
@@ -135,9 +137,14 @@
 
   function setDragPreview(piece,event) {
     if (!event.dataTransfer) return;
-    const canvas=dragPreviews.get(piece.dataset.piece);
-    if (!canvas) return;
+    if (!dragPreviews.has(piece.dataset.piece)) return;
     event.dataTransfer.setDragImage(transparentDragImage,0,0);
+    showDragPreview(piece, event);
+  }
+
+  function showDragPreview(piece, event) {
+    const canvas = dragPreviews.get(piece.dataset.piece);
+    if (!canvas) return;
     activeDragPreview=canvas;canvas.classList.add("is-active");
     Object.assign(canvas.style,{display:"block",zIndex:"1000",filter:"drop-shadow(0 3px 5px #0008)"});
     moveDragPreview(event);
@@ -161,11 +168,16 @@
     board.style.width=`${Math.floor(width)}px`;
     board.style.height=`${Math.floor(width/ratio)}px`;
     const boardHeight=Math.floor(width/ratio);
-    const trayColumns=Math.min(columns,Math.max(2,Math.floor((tray.clientWidth+9)/49)));
-    tray.style.setProperty("--tray-columns",trayColumns);
+    const cell = slots.values().next().value?.getBoundingClientRect();
+    if (cell?.width && cell.height) {
+      const scale = traditional ? 1.2 : 1;
+      tray.style.setProperty("--tray-piece-width", `${cell.width * scale}px`);
+      tray.style.setProperty("--tray-piece-height", `${cell.height * scale}px`);
+    }
     if (window.matchMedia("(min-width: 761px)").matches) tray.style.maxHeight=`${Math.max(180,boardHeight-44)}px`;
     else tray.style.maxHeight="18rem";
     refreshDragPreviews();
+    if (touchDrag?.moved) showDragPreview(touchDrag.piece, touchDrag);
     renderAssembled();
   }
 
@@ -222,7 +234,7 @@
       const slot = slots.get(answers[pieceId]);
       const parent = slot || tray;
       if (piece.parentElement !== parent) parent.append(piece);
-      piece.draggable = !slot;
+      if (slot) piece.draggable = false;
       piece.classList.toggle("is-placed",!!slot);
       slots.get(expected.get(pieceId))?.classList.toggle("is-filled",!!slot);
       piece.setAttribute("aria-pressed", String(selected === pieceId));
@@ -277,6 +289,110 @@
     render(); queueSave();
   }
 
+  function touchTarget(drag) {
+    const slot = document.elementFromPoint(drag.clientX, drag.clientY)?.closest("[data-slot]");
+    return board.contains(slot) ? slot : null;
+  }
+
+  function updateTouchTarget(drag) {
+    const target = touchTarget(drag);
+    if (target === drag.target) return;
+    drag.target?.classList.remove("is-target");
+    drag.target = target;
+    target?.classList.add("is-target");
+  }
+
+  function scrollWhileDragging(drag) {
+    if (touchDrag !== drag) return;
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop ?? 0;
+    const bottom = top + (viewport?.height ?? window.innerHeight);
+    const edge = 48;
+    const direction = drag.clientY < top + edge ? -1 : drag.clientY > bottom - edge ? 1 : 0;
+    if (direction) window.scrollBy({top: direction * 12, behavior: "instant"});
+    updateTouchTarget(drag);
+    drag.scrollFrame = requestAnimationFrame(() => scrollWhileDragging(drag));
+  }
+
+  function finishTouchDrag() {
+    const drag = touchDrag;
+    if (!drag) return;
+    touchDrag = null;
+    if (drag.scrollFrame) cancelAnimationFrame(drag.scrollFrame);
+    drag.target?.classList.remove("is-target");
+    hideActiveDragPreview();
+    if (drag.piece.hasPointerCapture(drag.pointerId)) drag.piece.releasePointerCapture(drag.pointerId);
+  }
+
+  // Native HTML drag events are for mouse input. Capture the touch pointer
+  // for the gesture and use viewport hit-testing because capture retargets
+  // pointer events to the piece, even when the finger is over the board.
+  root.addEventListener("pointerdown", event => {
+    if (event.isPrimary) ignoreTouchClick = false;
+    const piece = event.target.closest("[data-piece]");
+    if (!piece || !tray.contains(piece)) return;
+    // A native draggable can bring up the phone's context menu before
+    // JavaScript gets a drag event. Arm it only for a non-touch press.
+    piece.draggable = event.pointerType !== "touch";
+    if (piece.draggable || !event.isPrimary) return;
+    piece.setPointerCapture(event.pointerId);
+    touchDrag = {
+      piece, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+      clientX: event.clientX, clientY: event.clientY, moved: false, target: null, scrollFrame: null,
+    };
+  });
+  root.addEventListener("pointermove", event => {
+    const drag = touchDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    drag.clientX = event.clientX;
+    drag.clientY = event.clientY;
+    if (!drag.moved) {
+      if (Math.hypot(drag.clientX - drag.startX, drag.clientY - drag.startY) < 8) return;
+      drag.moved = true;
+      showDragPreview(drag.piece, drag);
+      scrollWhileDragging(drag);
+    } else {
+      moveDragPreview(drag);
+      updateTouchTarget(drag);
+    }
+  });
+  root.addEventListener("pointerup", event => {
+    const drag = touchDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const slot = drag.moved ? touchTarget(event) : null;
+    ignoreTouchClick = true;
+    finishTouchDrag();
+    if (!tray.contains(drag.piece)) return;
+    if (slot) place(drag.piece.dataset.piece, slot.dataset.slot);
+    else if (!drag.moved) select(drag.piece.dataset.piece);
+  });
+  function cancelTouchDrag() {
+    if (!touchDrag) return;
+    ignoreTouchClick = true;
+    finishTouchDrag();
+  }
+  for (const eventName of ["pointercancel", "lostpointercapture"]) {
+    root.addEventListener(eventName, event => {
+      if (event.pointerId === touchDrag?.pointerId) cancelTouchDrag();
+    });
+  }
+  window.addEventListener("pointerdown", event => {
+    if (event.pointerType === "touch" && touchDrag && event.pointerId !== touchDrag.pointerId) cancelTouchDrag();
+  }, true);
+  window.addEventListener("blur", cancelTouchDrag);
+  root.addEventListener("click", event => {
+    if (!ignoreTouchClick || !event.detail) return;
+    ignoreTouchClick = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  root.addEventListener("contextmenu", event => {
+    const piece = event.target.closest("[data-piece]");
+    if (piece && tray.contains(piece) && (event.pointerType === "touch" || !piece.draggable)) {
+      event.preventDefault();
+    }
+  });
+
   for (const piece of pieces.values()) {
     piece.addEventListener("click",event => {
       event.stopPropagation();
@@ -284,7 +400,12 @@
       if (placed) { answers[piece.dataset.piece] = ""; selected = piece.dataset.piece; feedback = "Piece returned to the tray."; render(); queueSave(); }
       else select(piece.dataset.piece);
     });
-    piece.addEventListener("dragstart",event => { selected = piece.dataset.piece; event.dataTransfer?.setData("text/plain",selected); setDragPreview(piece,event); });
+    piece.addEventListener("dragstart",event => {
+      if (touchDrag) { event.preventDefault(); return; }
+      selected = piece.dataset.piece;
+      event.dataTransfer?.setData("text/plain",selected);
+      setDragPreview(piece,event);
+    });
     piece.addEventListener("drag",moveDragPreview);
     piece.addEventListener("dragend",hideActiveDragPreview);
   }
@@ -295,11 +416,13 @@
     slot.addEventListener("drop",event => { event.preventDefault(); hideActiveDragPreview(); slot.classList.remove("is-target"); place(event.dataTransfer?.getData("text/plain") || selected,slotId); });
   }
   root.querySelector("[data-jigsaw-shuffle]").addEventListener("click",() => {
+    cancelTouchDrag();
     const loose = [...pieces.values()].filter(piece => !answers[piece.dataset.piece]);
     for (let index=loose.length-1;index>0;index-=1) { const swap=Math.floor(Math.random()*(index+1)); [loose[index],loose[swap]]=[loose[swap],loose[index]]; }
     loose.forEach(piece => tray.append(piece)); selected=""; feedback="Loose pieces shuffled."; render();
   });
   root.querySelector("[data-jigsaw-reset]").addEventListener("click",async () => {
+    cancelTouchDrag();
     if (!window.confirm("Return every piece to the tray?")) return;
     if (group) {
       const changed = await group.action("reset");
@@ -328,6 +451,7 @@
     scope(values) { return Object.fromEntries(Object.entries(values || {}).filter(([key,value]) => expected.get(key) === value)); },
     apply(data,snapshot) {
       answers={...(data.answers || {})};groupSnapshot=snapshot;selected="";feedback="";
+      if (touchDrag && answers[touchDrag.piece.dataset.piece]) cancelTouchDrag();
       const reset=root.querySelector("[data-jigsaw-reset]");reset.disabled=!snapshot.can_moderate;
       reset.title=snapshot.can_moderate?"Reset the shared jigsaw":"Only the group host or a moderator can reset the shared jigsaw";
       render();
