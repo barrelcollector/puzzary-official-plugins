@@ -425,7 +425,7 @@ register_puzzle_type(PuzzleType(
     progress_normalizer=normalize_progress, progress_merger=merge_progress, progress_counter=count_progress,
     generation_fields=fields, manual_editor_fields=fields, manual_builder=manual,
     manual_editor_script="/plugins/jigsaw/static/jigsaw-editor.js?v=1",
-    play_script="/plugins/jigsaw/static/jigsaw.js?v=11",
+    play_script="/plugins/jigsaw/static/jigsaw.js?v=12",
     preview_builder=preview, collaboration=collaboration, collaboration_value_limit=16,
     supports_solution_reveal=False,
     print_layout=PrintLayout(
