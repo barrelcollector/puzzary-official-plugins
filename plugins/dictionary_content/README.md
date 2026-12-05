@@ -12,5 +12,5 @@ falls back to data bundled in core.
 
 The pack is optional. Existing imported dictionary records continue to work if
 the package is missing or disabled; installing it is required to perform a new
-verified import or rebuild. See the pack README for import, rebuild, and
-verification commands.
+verified import or rebuild. See the [pack README](content_packs/english-wordnet-5000-v1/README.md) for
+import, rebuild, and verification commands.

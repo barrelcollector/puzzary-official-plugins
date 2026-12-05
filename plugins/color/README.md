@@ -1,6 +1,22 @@
 # Color
 
-Interactive and printable region coloring in one module. Authors can upload a
+Fill bounded areas in an illustration using your own colors in **Free Coloring**
+or the numbered legend in **Color by Numbers**.
+
+![Partly colored lighthouse with a numbered palette and zoom and pan controls](../../docs/gameplay/color.png)
+
+## How to play
+
+1. Select a palette swatch. In Color by Numbers, match the swatch number to the region label.
+2. Click or tap an outlined region to fill it. You can also select regions through the keyboard region list.
+3. Use **Undo** and **Redo** to revise fills. Zoom in for small regions, use **Pan** to move around, and choose **Fit** to see the whole picture.
+4. Use **Mark Complete** in Free Coloring when you are happy with the artwork. Use **Check Colors** in Color by Numbers.
+
+With Progressive Reveal, completing visible regions opens more of the drawing.
+
+## Create a coloring page
+
+Use **Generate → Color**. Authors can upload a
 PNG, JPEG, WebP, sanitized SVG, or a raster-image PDF page in the regular
 Generate wizard. The browser automatically converts it to line art and detects
 regions. Advanced controls support outline correction, region merging or
@@ -41,8 +57,13 @@ Undo and redo only change a region while that participant's corresponding edit
 is still the latest accepted change, so an older undo cannot overwrite another
 participant's newer work. Only the host or a moderator can reset the shared
 artwork. Free Coloring shares its Mark Complete state; Color by Numbers checks
-the shared fills against the legend. Group Solve requires a connection even
-though individual Color puzzles support offline play.
+the shared fills against the legend. Group Solve requires a connection.
+
+## Print or download
+
+Print the line art and, for a numbered puzzle, its palette legend. Current-state
+printing can include saved fills and the active background. Eligible offline
+downloads support coloring and preserve the downloaded puzzle's reveal settings.
 
 Remote pointers use artwork-relative coordinates, so each participant sees the
 same point after applying their own viewport size, zoom, scroll position, and
