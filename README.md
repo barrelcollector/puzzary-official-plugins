@@ -5,21 +5,28 @@ Puzzary independently of the core application. Each folder under `plugins/` is
 a complete package with its own manifest, Python entrypoint, templates, and
 browser assets.
 
-## Available packages
+## Puzzle guides
 
-- Color (`plugins/color`)
-- Cross Equations (`plugins/cross_equations`)
-- Crossword (`plugins/crossword`)
-- Jigsaw (`plugins/jigsaw`)
-- Maze (`plugins/maze`)
-- Minesweeper (`plugins/minesweeper`)
-- Nonogram (`plugins/nonogram`)
-- Spell It (`plugins/spell_it`)
-- Sudoku (`plugins/sudoku`)
-- Takuzu (`plugins/takuzu`)
-- Word Pyramid (`plugins/word_pyramid`)
-- Word Search (`plugins/word_search`)
-- English Dictionary Content (`plugins/dictionary_content`)
+| Puzzle | What you do |
+| --- | --- |
+| [Color](plugins/color/README.md) | Fill regions freely or follow a numbered color legend. |
+| [Cross Equations](plugins/cross_equations/README.md) | Fill a number grid so the crossing equations balance. |
+| [Crossword](plugins/crossword/README.md) | Solve numbered clues and use the crossing letters. |
+| [Jigsaw](plugins/jigsaw/README.md) | Reassemble an image from rectangular or interlocking pieces. |
+| [Maze](plugins/maze/README.md) | Trace a route from start to finish. |
+| [Minesweeper](plugins/minesweeper/README.md) | Reveal safe cells and flag suspected mines. |
+| [Nonogram / Picross](plugins/nonogram/README.md) | Reveal a pixel picture from row and column clues. |
+| [Spell It](plugins/spell_it/README.md) | Complete a word's missing letters from its definition. |
+| [Sudoku](plugins/sudoku/README.md) | Place digits so each row, column, and box is complete. |
+| [Takuzu](plugins/takuzu/README.md) | Use binary rules to balance rows and columns of zeros and ones. |
+| [Word Pyramid](plugins/word_pyramid/README.md) | Solve a ladder of clues whose answers grow by one letter per row. |
+| [Word Search](plugins/word_search/README.md) | Find a list of hidden words in a letter grid. |
+
+Each guide covers play, creation options, and the features that module supports.
+The screenshots show actual Puzzary play panels with sample puzzles.
+
+[English Dictionary Content](plugins/dictionary_content/README.md) is the optional
+word data package for the word-based modules.
 
 Puzzle packages retain the established type's stable slug and payload contract,
 so installing them does not invalidate saved puzzles. Core contains no bundled
