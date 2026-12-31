@@ -14,6 +14,15 @@ or the numbered legend in **Color by Numbers**.
 
 With Progressive Reveal, completing visible regions opens more of the drawing.
 
+## Export completed artwork
+
+On a Core version that supports image export, open **Export** and select
+**Download artwork (PNG)** after completing the puzzle. The file preserves the
+artwork's dimensions, fills, outlines and selected background. It omits play
+controls and region labels. This works for saved solo artwork, authorized
+completed Group Solve artwork, and downloaded offline copies. Choose
+**Print or download PDF** in the same menu for the paper layout.
+
 ## Create a coloring page
 
 Use **Generate → Color**. Authors can upload a

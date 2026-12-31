@@ -24,7 +24,7 @@
   let saving = false, dirty = false, completed = false, groupSnapshot = null, feedback = "";
   let backgroundImage = null, backgroundImageSource = "";
   const group = window.PuzzaryGroup || null, lineImage = new Image(), preparedLines = document.createElement("canvas"), preparedContext = preparedLines.getContext("2d",{willReadFrequently:true});
-  let outlinePixels, visibleOutline, strokeWidths;
+  let outlinePixels, visibleOutline, strokeWidths, linesReady = false;
   function prepareLineImage() {
     preparedLines.width = width;
     preparedLines.height = height;
@@ -50,6 +50,7 @@
       });
     }
     preparedContext.putImageData(pixels, 0, 0);
+    linesReady = true;
   }
 
   function scanStrokeRuns(visit) {
@@ -204,6 +205,7 @@
     root.querySelector("[data-undo]").disabled=undo.length===0||!historyCurrent(undo.at(-1),"undo");root.querySelector("[data-redo]").disabled=redo.length===0||!historyCurrent(redo.at(-1),"redo");
     const filled=requiredRegions.filter(region=>answers[region.id]).length,revealText=progressive.enabled?` ${revealed.size} of ${requiredRegions.length} regions revealed.`:"";
     const summary=mode==="numbers"?`${filled} of ${requiredRegions.length} regions colored.${revealText}`:answers.__complete==="1"?"Coloring marked complete.":`${filled} of ${requiredRegions.length} regions colored.${revealText}`;status.textContent=feedback||summary;
+    window.PuzzaryExport?.refresh();
   }
   function answerValue(regionId){return answers[regionId]||"";}
   function historyCurrent(item,direction){if(!item)return false;const expected=direction==="undo"?item.after:item.before;if(answerValue(item.regionId)!==expected)return false;if(!group)return true;const owner=groupSnapshot?.state?._attribution?.owners?.[item.regionId],revision=direction==="undo"?item.afterRevision:item.beforeRevision;return Boolean(owner&&revision&&owner.user_id===groupSnapshot.user_id&&owner.revision===revision);}
@@ -238,6 +240,52 @@
   wrap.addEventListener("pointermove",event=>{const point=pointers.get(event.pointerId);if(!point)return;point.x=event.clientX;point.y=event.clientY;if(pointers.size>=2&&pinchStart){const values=[...pointers.values()].slice(0,2),distance=Math.hypot(values[1].x-values[0].x,values[1].y-values[0].y),midX=(values[0].x+values[1].x)/2,midY=(values[0].y+values[1].y)/2;setZoom(pinchStart.zoom*distance/Math.max(1,pinchStart.distance),midX,midY);wrap.scrollLeft-=midX-pinchStart.midX;wrap.scrollTop-=midY-pinchStart.midY;pinchStart.midX=midX;pinchStart.midY=midY;gestureUsed=true;}else if(panStart){wrap.scrollLeft=panStart.left-(event.clientX-panStart.x);wrap.scrollTop=panStart.top-(event.clientY-panStart.y);if(Math.hypot(event.clientX-panStart.x,event.clientY-panStart.y)>4)gestureUsed=true;}else if(Math.hypot(event.clientX-point.startX,event.clientY-point.startY)>8)gestureUsed=true;});
   function endPointer(event){const point=pointers.get(event.pointerId),shouldFill=point&&pointers.size===1&&!gestureUsed&&!panStart&&event.button===0;pointers.delete(event.pointerId);if(pointers.size<2)pinchStart=null;if(!pointers.size){panStart=null;wrap.classList.remove("is-panning");}if(shouldFill)fillAt(event.clientX,event.clientY);}
   wrap.addEventListener("pointerup",endPointer);wrap.addEventListener("pointercancel",endPointer);new ResizeObserver(()=>{if(zoom===1)resetView();}).observe(wrap);
+
+  function artworkUnavailable() {
+    if (group && !groupSnapshot) return "Join the Group Solve to export its artwork.";
+    const done = mode === "free" ? answers.__complete === "1"
+      : requiredRegions.length > 0 && requiredRegions.every(region => answers[region.id] === region.target);
+    return done ? "" : "Complete the artwork to download it.";
+  }
+
+  async function exportArtwork(mime) {
+    if (group && await group.flush() === false) {
+      throw new Error("The shared artwork could not be saved. Try again while connected.");
+    }
+    const initialReason = artworkUnavailable();
+    if (initialReason) throw new Error(initialReason);
+    try {
+      await lineImage.decode();
+    } catch (_error) {
+      throw new Error("The artwork outlines could not be loaded.");
+    }
+    if (!linesReady) prepareLineImage();
+
+    const background = parseBackgroundAnswer();
+    if (backgroundRegions.length && background.kind === "image" && background.value) {
+      loadBackground(background.value);
+      try {
+        await backgroundImage.decode();
+      } catch (_error) {
+        throw new Error("The selected background image could not be loaded.");
+      }
+      if (parseBackgroundAnswer().value !== background.value) {
+        throw new Error("The shared background changed. Download the updated artwork again.");
+      }
+    }
+    const reason = artworkUnavailable();
+    if (reason) throw new Error(reason);
+
+    // The canvas contains only the artwork at its original dimensions. Zoom,
+    // cursors, controls and other overlays are separate DOM elements.
+    render();
+    return new Promise(resolve => canvas.toBlob(resolve, mime));
+  }
+
+  window.PuzzaryExport?.register("artwork", {
+    unavailableReason: artworkUnavailable,
+    render: exportArtwork,
+  });
 
   completed=completionState(false);render();
   if(group)group.register({read(){return{...answers};},pointerSurface(){return{element:canvas,clip:wrap};},scope(values){const allowed=new Set(requiredRegions.map(region=>region.id));if(mode==="free")allowed.add("__complete");if(authoredBackground.customizable)allowed.add("__background");return Object.fromEntries(Object.entries(values||{}).filter(([key])=>allowed.has(key)));},apply(data,snapshot){const previous=answers;answers={...(data.answers||{})};groupSnapshot=snapshot;revealed=new Set(data.revealed||[]);progressBackground=data.background||{};if(Object.keys(previous).length&&!Object.keys(answers).length){undo=[];redo=[];}adoptHistoryRevision();const reset=root.querySelector("[data-reset]");reset.disabled=!snapshot.can_moderate;reset.title=snapshot.can_moderate?"Reset the shared artwork":"Only the group host or a moderator can reset the shared artwork";feedback="";completed=completionState(false);render();}});
