@@ -54,6 +54,7 @@ definition = {
     ], "allow_custom": False, "incorrect_feedback": True,
 }
 plugin = get_puzzle_type("color")
+verify_exports = bool(getattr(plugin, "image_exports", ()))
 numbered = plugin.manual_builder({"definition": json.dumps(definition), "_theme": "live"})
 free_definition = {**definition, "mode": "free", "regions": [{**region, "target": ""} for region in definition["regions"]]}
 free = plugin.manual_builder({"definition": json.dumps(free_definition), "_theme": "free"})
@@ -94,7 +95,10 @@ Base.metadata.drop_all(engine); Base.metadata.create_all(engine)
 with SessionLocal() as db:
     user = User(display_name="Color Player", is_admin=True, is_active=True, session_version=1, password_hash=hash_password("Account-test-123"))
     peer = User(display_name="Color Peer", is_admin=True, is_active=True, session_version=1, password_hash=hash_password("Account-test-456"))
-    db.add_all([user, peer]); db.flush(); user_id = user.id; peer_id = peer.id
+    restricted = User(display_name="Color Restricted", is_active=True, session_version=1,
+                      permissions_initialized=True, permission_overrides={"library.view": True, "puzzles.play": True})
+    db.add_all([user, peer, restricted]); db.flush()
+    user_id, peer_id, restricted_id = user.id, peer.id, restricted.id
     for puzzle_id, item in (("color-numbered", numbered), ("color-free", free), ("color-landscape", landscape), ("color-progressive", progressive)):
         db.add(Puzzle(id=puzzle_id, puzzle_type="color", title=item.title, theme="qa", difficulty="manual", prompt=item.prompt,
                       print_payload=item.print_payload, play_payload=item.play_payload, solution_payload=item.solution_payload,
@@ -154,7 +158,40 @@ try:
         assert "/puzzles/" in editor_page.url
         editor_page.close()
 
+        def fetch_artwork(target_page, expected_size=(16, 16)):
+            target_page.get_by_role("button", name="Export", exact=True).click()
+            dialog = target_page.get_by_role("dialog", name="Export puzzle")
+            with target_page.expect_download() as download:
+                dialog.get_by_role("button", name="Download artwork (PNG)").click()
+            assert download.value.suggested_filename.endswith("-artwork.png")
+            with Image.open(download.value.path()) as image:
+                assert image.size == expected_size
+                result = image.convert("RGB")
+            dialog.get_by_role("button", name="Close").click()
+            return result
+
         page = context.new_page(); page.set_default_timeout(5000); response = page.goto(base + "/puzzles/color-numbered"); assert response.ok, response.status
+        if verify_exports:
+            contracts = context.request.get(base + "/api/puzzle-types").json()["puzzle_types"]
+            color_exports = next(item["exports"] for item in contracts if item["slug"] == "color")
+            assert {entry["format"] for entry in color_exports} == {"print", "pdf", "png"}
+            assert next(entry for entry in color_exports if entry["format"] == "png")["offline"] is True
+            restricted_context = browser.new_context()
+            restricted_context.add_cookies([{"name": "session", "value": session_cookie(restricted_id), "url": base}])
+            restricted_page = restricted_context.new_page()
+            assert restricted_page.goto(base + "/puzzles/color-numbered").ok
+            assert restricted_page.locator("[data-puzzle-export-open]").count() == 0
+            assert restricted_context.request.get(base + "/puzzles/color-numbered/print").status == 403
+            restricted_context.close()
+
+            page.get_by_role("button", name="Export", exact=True).click()
+            dialog = page.get_by_role("dialog", name="Export puzzle")
+            assert dialog.get_by_role("button", name="Download artwork (PNG)").is_disabled()
+            assert "Complete the artwork" in dialog.get_by_role("status").inner_text()
+            assert dialog.get_by_role("link", name="Print or download PDF").is_visible()
+            page.keyboard.press("Escape")
+            assert page.get_by_role("button", name="Export", exact=True).evaluate("node => node === document.activeElement")
+
         page.locator(".color-play details summary").click()
         page.locator('[data-color="#FF0000"]').click(); page.locator('[data-region-button="left"]').click()
         page.wait_for_timeout(400); page.reload()
@@ -168,6 +205,12 @@ try:
         page.locator("[data-undo]").click(); assert page.locator("[data-redo]").is_enabled()
         page.locator("[data-redo]").click(); page.wait_for_timeout(400); page.reload(); assert "2 of 2" in page.locator(".color-status").inner_text()
         printable = context.request.get(base + "/puzzles/color-numbered/print/render"); assert printable.ok and "color-print-legend" in printable.text()
+        if verify_exports:
+            image = fetch_artwork(page)
+            assert image.getpixel((4, 8)) == (255, 0, 0), "The region label must be absent"
+            assert image.getpixel((12, 8)) == (0, 0, 255)
+            assert image.getpixel((6, 8)) == (0, 0, 0)
+
 
         assert page.goto(base + "/puzzles/color-free").ok; page.locator(".color-play details summary").click()
         page.locator('[data-region-button="left"]').click(); page.locator("[data-complete]").click(); page.wait_for_timeout(400); page.reload()
@@ -185,6 +228,12 @@ try:
         assert abs(wrap_box["height"] - stage_box["height"]) < 2, (wrap_box, stage_box)
         assert abs(wrap_box["width"] / wrap_box["height"] - 2) < .05, wrap_box
         page.set_viewport_size({"width": 390, "height": 844})
+        if verify_exports:
+            page.locator(".color-play details summary").click()
+            page.locator('[data-region-button="left"]').click()
+            page.locator("[data-complete]").click()
+            page.locator("[data-zoom-in]").click()
+            assert fetch_artwork(page, (32, 16)).getpixel((3, 8)) == (255, 0, 0)
 
         assert page.goto(base + "/puzzles/color-progressive").ok
         assert page.locator('[data-region-button]:not([hidden])').count() == 1
@@ -223,6 +272,42 @@ try:
         assert "1 of 3" in page.locator(".color-status").inner_text()
         current_print = context.request.get(base + "/puzzles/color-progressive/print/render?mode=current")
         assert current_print.ok and "#ABCDEF" in current_print.text() and 'data-color-region="a"' in current_print.text()
+
+        if verify_exports:
+            page.locator(".color-play details summary").click()
+            page.locator('[data-color="#0000FF"]').click()
+            page.locator('[data-region-button="b"]').click()
+            page.locator('[data-color="#FF0000"]').click()
+            with page.expect_response(lambda response: response.url.endswith("/color-progressive/progress") and response.request.method == "POST"):
+                page.locator('[data-region-button="c"]').click()
+            image = fetch_artwork(page)
+            assert image.getpixel((1, 8)) == (171, 205, 239)
+            assert image.getpixel((10, 8)) == (0, 0, 255)
+            assert image.getpixel((12, 8)) == (0, 0, 0)
+
+            image_background = BytesIO()
+            Image.new("RGB", (24, 12), (12, 45, 76)).save(image_background, format="PNG")
+            with page.expect_response(lambda response: response.url.endswith("/color-progressive/progress") and response.request.method == "POST"):
+                page.locator("[data-background-image]").set_input_files({
+                    "name": "background.png", "mimeType": "image/png", "buffer": image_background.getvalue(),
+                })
+            image = fetch_artwork(page)
+            assert all(abs(actual - expected) <= 3 for actual, expected in zip(image.getpixel((1, 8)), (12, 45, 76)))
+            assert image.getpixel((10, 8)) == (0, 0, 255)
+
+            # Load the same completed artwork from the service-worker cache.
+            page.wait_for_function("navigator.serviceWorker.ready")
+            page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
+            page.locator("[data-offline-download]").click()
+            page.wait_for_function("document.querySelector('[data-offline-download]').dataset.downloaded === 'true'")
+            context.set_offline(True)
+            try:
+                page.goto(base + "/puzzles/color-progressive", wait_until="domcontentloaded")
+                assert "Offline copy" in page.locator(".puzzle-head").inner_text()
+                assert page.locator("[data-puzzle-print-link]").count() == 0
+                assert fetch_artwork(page).tobytes() == image.tobytes()
+            finally:
+                context.set_offline(False)
 
         def assert_pointer_alignment(puzzle_id: str) -> None:
             created = context.request.post(base + f"/api/puzzles/{puzzle_id}/groups", data={
@@ -277,6 +362,12 @@ try:
             peer_page.locator(".color-stage-wrap").evaluate("wrap => {wrap.scrollLeft=wrap.scrollWidth-wrap.clientWidth;}")
             pointer.wait_for(state="hidden")
             center_point(peer_page); pointer.wait_for(state="visible"); peer_page.wait_for_timeout(200); assert_near_expected()
+            if verify_exports and puzzle_id == "color-free":
+                host_page.locator(".color-play details summary").click()
+                host_page.locator('[data-region-button="left"]').click()
+                host_page.locator("[data-complete]").click()
+                peer_page.wait_for_function("document.querySelector('.color-status').textContent.includes('marked complete')")
+                assert fetch_artwork(peer_page).getpixel((2, 8)) == (255, 0, 0)
             host_page.close(); peer_page.close(); peer_context.close()
 
         assert_pointer_alignment("color-numbered")
@@ -286,4 +377,6 @@ finally:
     if server.poll() is None:
         server.terminate(); server.wait(timeout=15)
 
+if verify_exports:
+    print("Artwork PNG downloads passed for numbered, free, Group Solve, and offline play, including dimensions, fills, outlines and background.")
 print("Color guided generation, visible fills, click and keyboard progress, completion, undo/redo, print rendering, mobile layout, and two-client artwork cursor alignment passed.")
