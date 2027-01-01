@@ -1,4 +1,4 @@
-"""Run the Jigsaw package against a Puzzary checkout with Playwright."""
+"""Run Jigsaw with Playwright. Set PUZZARY_JIGSAW_WEBKIT=1 to also test WebKit touch taps."""
 from __future__ import annotations
 
 import base64
@@ -185,6 +185,22 @@ try:
         touch_at("touchEnd")
         assert page.locator('.jigsaw-tray [data-piece="p3"]').count() == 1
 
+        touch_at("touchStart", start)
+        touch_at("touchMove", target)
+        expect(active_preview).to_be_visible()
+        page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}))")
+        expect(active_preview).to_have_count(0)
+        touch_at("touchEnd")
+        expect(page.locator('.jigsaw-tray [data-piece="p3"]')).to_have_count(1)
+
+        before_pan = page.evaluate("window.scrollY")
+        touch_at("touchStart", target)
+        touch_at("touchMove", (target[0], target[1] - 25))
+        touch_at("touchMove", (target[0], target[1] - 50))
+        touch_at("touchEnd")
+        page.wait_for_function("previous => window.scrollY > previous", arg=before_pan)
+        expect(page.locator('.jigsaw-tray [data-piece="p3"]')).to_have_count(1)
+
         page.locator("[data-puzzle-focus-toggle]").click()
         assert page.locator("body").evaluate("node => node.classList.contains('puzzle-focus-mode')")
         piece3.scroll_into_view_if_needed()
@@ -201,13 +217,21 @@ try:
         page.evaluate("y => window.scrollBy(0, y - 80)", center('[data-slot="s1-3"]')[1])
         start = center('[data-piece="p3"]')
         target = center('[data-slot="s1-3"]')
-        touch_at("touchStart", start)
-        touch_at("touchMove", target)
+        touch.send("Emulation.setPageScaleFactor", {"pageScaleFactor": 1.15})
+        viewport = page.evaluate("({scale:visualViewport.scale, x:visualViewport.offsetLeft, y:visualViewport.offsetTop})")
+        assert viewport["scale"] > 1
+
+        def viewport_point(point):
+            return point[0] - viewport["x"], point[1] - viewport["y"]
+
+        touch_at("touchStart", viewport_point(start))
+        touch_at("touchMove", viewport_point(target))
         preview = active_preview.bounding_box()
         assert preview and abs(preview["x"] + preview["width"] / 2 - target[0]) < 2
         touch_at("touchEnd")
         assert not active_preview.count()
         assert page.locator('[data-slot="s1-3"] [data-piece="p3"]').count() == 1
+        touch.send("Emulation.setPageScaleFactor", {"pageScaleFactor": 1})
 
         page.locator('[data-piece="p4"]').tap()
         expect(page.locator('[data-piece="p4"]')).to_have_attribute("aria-pressed", "true")
@@ -264,9 +288,50 @@ try:
         shared_piece = '[data-slot="s1-1"] [data-piece="p1"]'
         expect(page.locator(shared_piece)).to_have_count(1)
         expect(peer_page.locator(shared_piece)).to_have_count(1, timeout=8000)
+
+        piece2 = page.locator('.jigsaw-tray [data-piece="p2"]')
+        piece2.scroll_into_view_if_needed()
+        page.evaluate("y => window.scrollBy(0, y - 80)", center('[data-slot="s1-2"]')[1])
+        start = center('[data-piece="p2"]')
+        target = center('[data-slot="s1-2"]')
+        touch_at("touchStart", start)
+        touch_at("touchMove", target)
+        expect(active_preview).to_be_visible()
+        paused = peer_context.request.post(base + f"/api/groups/{group['id']}/settings", data={
+            "participant_limit": 2, "edits_paused": True,
+        })
+        assert paused.ok, paused.text()
+        expect(page.locator("#group-status")).to_contain_text("Shared edits are paused")
+        expect(active_preview).to_have_count(0)
+        touch_at("touchEnd")
+        expect(piece2).to_have_count(1)
+        resumed = peer_context.request.post(base + f"/api/groups/{group['id']}/settings", data={
+            "participant_limit": 2, "edits_paused": False,
+        })
+        assert resumed.ok, resumed.text()
+        expect(page.locator("#group-status")).not_to_contain_text("Shared edits are paused")
+        start = center('[data-piece="p2"]')
+        target = center('[data-slot="s1-2"]')
+        touch_at("touchStart", start)
+        touch_at("touchMove", target)
+        touch_at("touchEnd")
+        expect(peer_page.locator('[data-slot="s1-2"] [data-piece="p2"]')).to_have_count(1)
         browser.close()
+
+        if os.getenv("PUZZARY_JIGSAW_WEBKIT") == "1":
+            webkit = playwright.webkit.launch()
+            safari = webkit.new_context(**playwright.devices["iPhone 13"])
+            safari.add_cookies([{"name": "session", "value": session_cookie(peer_id), "url": base}])
+            mobile = safari.new_page()
+            assert mobile.goto(base + "/puzzles/jigsaw-live").ok
+            mobile.locator('[data-piece="p1"]').tap()
+            expect(mobile.locator('[data-piece="p1"]')).to_have_attribute("aria-pressed", "true")
+            mobile.locator('[data-slot="s1-1"]').tap()
+            expect(mobile.locator('[data-slot="s1-1"] [data-piece="p1"]')).to_have_count(1)
+            webkit.close()
+            print("WebKit with iPhone viewport and touch input passed tap-to-place.")
 finally:
     if server.poll() is None:
         server.terminate(); server.wait(timeout=15)
 
-print("Jigsaw touch dragging, cancellation, second-finger interruption, edge scrolling, Focus Mode, tap placement, mouse dragging, Group Solve, persistence, and print passed.")
+print("Jigsaw touch dragging, zoomed drops, cancellation, navigation, second-finger interruption, edge scrolling, Focus Mode, tap placement, mouse dragging, Group Solve pause, persistence, and print passed.")
