@@ -380,6 +380,7 @@
     if (event.pointerType === "touch" && touchDrag && event.pointerId !== touchDrag.pointerId) cancelTouchDrag();
   }, true);
   window.addEventListener("blur", cancelTouchDrag);
+  window.addEventListener("pagehide", cancelTouchDrag);
   root.addEventListener("click", event => {
     if (!ignoreTouchClick || !event.detail) return;
     ignoreTouchClick = false;
@@ -451,7 +452,8 @@
     scope(values) { return Object.fromEntries(Object.entries(values || {}).filter(([key,value]) => expected.get(key) === value)); },
     apply(data,snapshot) {
       answers={...(data.answers || {})};groupSnapshot=snapshot;selected="";feedback="";
-      if (touchDrag && answers[touchDrag.piece.dataset.piece]) cancelTouchDrag();
+      const endedDrag = snapshot.closed || snapshot.edits_paused || snapshot.role === "spectator";
+      if (touchDrag && (endedDrag || answers[touchDrag.piece.dataset.piece])) cancelTouchDrag();
       const reset=root.querySelector("[data-jigsaw-reset]");reset.disabled=!snapshot.can_moderate;
       reset.title=snapshot.can_moderate?"Reset the shared jigsaw":"Only the group host or a moderator can reset the shared jigsaw";
       render();
